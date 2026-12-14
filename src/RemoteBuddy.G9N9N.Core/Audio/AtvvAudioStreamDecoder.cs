@@ -2,19 +2,12 @@ using RemoteBuddy.G9N9N.Core.Protocols;
 
 namespace RemoteBuddy.G9N9N.Core.Audio;
 
-public enum AtvvAudioFrameFormat
-{
-    RawAdpcm,
-    InBandSixByteHeader
-}
-
 /// <summary>Reassembles BLE audio notifications into negotiated ATVV frames and decodes IMA ADPCM.</summary>
 public sealed class AtvvAudioStreamDecoder
 {
     private readonly ImaAdpcmDecoder _decoder = new();
     private readonly List<byte> _pending = [];
     private readonly int _frameSize;
-    private readonly AtvvAudioFrameFormat _format;
     private readonly double _sampleRate;
     private (short Predictor, byte StepIndex, ushort FrameNumber)? _sync;
     private ushort _frameNumber;
@@ -30,9 +23,6 @@ public sealed class AtvvAudioStreamDecoder
         if (_frameSize is < 1 or > 512)
             throw new ArgumentOutOfRangeException(nameof(capabilities), "ATVV frame size is outside the supported range.");
 
-        _format = _frameSize == 134
-            ? AtvvAudioFrameFormat.InBandSixByteHeader
-            : AtvvAudioFrameFormat.RawAdpcm;
         _sampleRate = capabilities.SampleRate;
         _decoder.Reset();
     }
@@ -86,27 +76,7 @@ public sealed class AtvvAudioStreamDecoder
 
     private void DecodeFrame(ReadOnlySpan<byte> frame)
     {
-        ReadOnlySpan<byte> encoded = frame;
-
-        if (_format == AtvvAudioFrameFormat.InBandSixByteHeader)
-        {
-            if (frame.Length <= 6)
-            {
-                Diagnostic?.Invoke(this, "Rejected truncated in-band-header audio frame.");
-                return;
-            }
-
-            short predictor = System.Buffers.Binary.BinaryPrimitives.ReadInt16BigEndian(frame.Slice(3, 2));
-            byte step = frame[5];
-            if (step > 88)
-            {
-                Diagnostic?.Invoke(this, $"Rejected in-band audio frame with step index {step}.");
-                return;
-            }
-            _decoder.Synchronize(predictor, step);
-            encoded = frame[6..];
-        }
-        else if (_sync is { } sync)
+        if (_sync is { } sync)
         {
             bool apply = !_hasFrameCounter || sync.FrameNumber == 0 ||
                          unchecked((short)(_frameNumber - sync.FrameNumber)) >= 0;
@@ -117,8 +87,8 @@ public sealed class AtvvAudioStreamDecoder
             }
         }
 
-        short[] pcm = new short[encoded.Length * 2];
-        _decoder.Decode(encoded, pcm);
+        short[] pcm = new short[frame.Length * 2];
+        _decoder.Decode(frame, pcm);
         _frameNumber++;
         PcmDecoded?.Invoke(this, pcm);
     }
