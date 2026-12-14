@@ -373,8 +373,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        _noAudioTimer.Stop();
-        _noAudioTimer.Start();
+        Dispatcher.BeginInvoke(() =>
+        {
+            _noAudioTimer.Stop();
+            _noAudioTimer.Start();
+        });
         decoder.Append(packet);
     }
 
