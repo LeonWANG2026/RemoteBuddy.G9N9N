@@ -16,6 +16,31 @@ public sealed class VoiceSessionTests
         Assert.Equal((byte)0x42, session.SessionId);
     }
 
+
+    [Fact]
+    public void CapturesAudioStartInteractionCodecAndSessionId()
+    {
+        var session = new AtvvVoiceSession();
+        session.HandleControl([0x0B, 0x01, 0x00, 0x02, 0x03, 0x00, 0x78]);
+        session.MarkOpenRequested();
+
+        Assert.True(session.HandleControl([0x04, 0x03, 0x02, 0x21]));
+        Assert.Equal((byte)0x03, session.Interaction);
+        Assert.Equal((byte)0x02, session.Codec);
+        Assert.Equal((byte)0x21, session.SessionId);
+    }
+
+    [Fact]
+    public void RejectsAudioStartCodecThatWasNotNegotiated()
+    {
+        var session = new AtvvVoiceSession();
+        session.HandleControl([0x0B, 0x01, 0x00, 0x01, 0x03, 0x00, 0x78]);
+        session.MarkOpenRequested();
+
+        Assert.True(session.HandleControl([0x04, 0x01, 0x02, 0x21]));
+        Assert.Equal(VoiceSessionState.Faulted, session.State);
+    }
+
     [Fact]
     public void AudioStopReturnsToIdle()
     {
