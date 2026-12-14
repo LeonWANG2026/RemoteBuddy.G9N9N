@@ -17,6 +17,7 @@ public sealed class BthPortEtwMonitor : IDisposable
     private TraceEventSession? _session;
     private Task? _processingTask;
     private string? _sessionName;
+    private readonly Dictionary<ushort, string> _heldButtons = [];
 
     public event EventHandler<string>? Log;
     public event EventHandler<G9N9NButtonEdge>? CandidateButton;
@@ -58,7 +59,7 @@ public sealed class BthPortEtwMonitor : IDisposable
 
     private void OnEvent(TraceEvent data)
     {
-        if (data.EventID != 402 || data.ProviderGuid != ProviderGuid)
+        if (data.ID != 402 || data.ProviderGuid != ProviderGuid)
             return;
 
         try
@@ -76,8 +77,23 @@ public sealed class BthPortEtwMonitor : IDisposable
             if (!G9N9NEtwPacketParser.TryDecodeReport(attribute, report, out string button, out bool isDown))
                 return;
 
+            lock (_gate)
+            {
+                if (isDown)
+                {
+                    if (_heldButtons.TryGetValue(connection, out string? previous) && previous != button)
+                        CandidateButton?.Invoke(this, new G9N9NButtonEdge(previous, false, attribute, connection));
+                    _heldButtons[connection] = button;
+                }
+                else if (_heldButtons.Remove(connection, out string? previous))
+                {
+                    button = previous;
+                }
+            }
+
             LogMessage($"ETW candidate: ACL=0x{connection:X4}, attr=0x{attribute:X4}, report={Convert.ToHexString(report)}, key={(button.Length == 0 ? "(release)" : button)}, down={isDown}");
-            CandidateButton?.Invoke(this, new G9N9NButtonEdge(button, isDown, attribute, connection));
+            if (button.Length > 0)
+                CandidateButton?.Invoke(this, new G9N9NButtonEdge(button, isDown, attribute, connection));
         }
         catch (Exception ex)
         {
@@ -95,6 +111,7 @@ public sealed class BthPortEtwMonitor : IDisposable
             session = _session;
             _session = null;
             _sessionName = null;
+            _heldButtons.Clear();
         }
         if (session is null) return;
         try { session.Dispose(); }
