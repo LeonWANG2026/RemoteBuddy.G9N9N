@@ -71,6 +71,13 @@ public sealed class AtvvVoiceSession
             return true;
         }
 
+        if (packet[0] == AtvvProtocol.MicrophoneOpen)
+        {
+            Diagnostic?.Invoke(this, "Remote reported MIC_OPEN refusal/status.");
+            SetState(VoiceSessionState.Faulted);
+            return true;
+        }
+
         if (packet[0] == AtvvProtocol.CapabilitiesResponse)
         {
             var capabilities = AtvvProtocol.ParseCapabilities(packet);
