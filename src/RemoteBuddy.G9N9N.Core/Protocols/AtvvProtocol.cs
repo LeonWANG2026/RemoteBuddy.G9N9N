@@ -19,6 +19,12 @@ public static class AtvvProtocol
     public const byte MicrophoneExtend = 0x0E;
     public const byte AudioSync = 0x0A;
 
+    public const byte InteractionOnRequest = 0x00;
+    public const byte InteractionPushToTalk = 0x01;
+    public const byte InteractionHoldToTalk = 0x03;
+    public const int CaptureModeOpenFallbackDelayMs = 1000;
+    public const int HostOpenAnswerWindowMs = 1500;
+
     public static byte[] BuildGetCapabilities() => [GetCapabilities, 0x01, 0x00, 0x00, 0x03, 0x03];
     public static byte[] BuildMicrophoneOpen(byte mode = 0x00, byte codec = 0x02, ushort version = 0x0100) =>
         version >= 0x0100 ? [MicrophoneOpen, mode] : [MicrophoneOpen, 0x00, codec];
@@ -88,6 +94,17 @@ public static class AtvvProtocol
         return true;
     }
 
+    public static bool AcceptsCapabilities(AtvvCapabilities? capabilities) =>
+        capabilities is not null &&
+        capabilities.FrameSize is >= 1 and <= 512 &&
+        (capabilities.Version < 0x0100 ||
+         capabilities.SelectedCodec == 0x02 && (capabilities.Codecs & 0x02) != 0 ||
+         capabilities.SelectedCodec == 0x01 && (capabilities.Codecs & 0x01) != 0);
+
+    public static bool IsSupportedAudioStartCodec(byte codec, AtvvCapabilities? capabilities) =>
+        codec is 0x01 or 0x02 &&
+        (capabilities is null || capabilities.SelectedCodec == codec);
+
     public static bool TryParseAudioSync(
         ReadOnlySpan<byte> packet,
         out short predictor,
@@ -114,4 +131,7 @@ public sealed record AtvvCapabilities(
     byte Interaction,
     int? ReportedFrameSize,
     byte SelectedCodec,
-    double SampleRate);
+    double SampleRate)
+{
+    public int FrameSize => ReportedFrameSize ?? 120;
+}
