@@ -272,8 +272,6 @@ public sealed class G9N9NBleClient : IAsyncDisposable
                 $"{name} 的 UUID 0x2902 CCCD 描述符不可枚举：Status={descriptors.Status}；Count={descriptors.Descriptors.Count}。");
 
         GattDescriptor descriptor = descriptors.Descriptors[0];
-        for (int i = 1; i < descriptors.Descriptors.Count; i++)
-            descriptors.Descriptors[i].Dispose();
 
         try
         {
@@ -303,10 +301,6 @@ public sealed class G9N9NBleClient : IAsyncDisposable
             LogMessage($"{name} CCCD 原始描述符写入仍然失败：{writeException.GetType().Name}；HRESULT=0x{writeException.HResult:X8}；{writeException.Message}");
             throw new InvalidOperationException(
                 $"{name} CCCD 直接写入也失败；这表明问题不只在 WinRT 的订阅 helper 路径。", writeException);
-        }
-        finally
-        {
-            descriptor.Dispose();
         }
     }
 
