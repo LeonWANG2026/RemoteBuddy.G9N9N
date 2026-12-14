@@ -52,6 +52,48 @@ public sealed class G9N9NEtwPacketParserTests
         Assert.True(down);
     }
 
+
+    [Theory]
+    [InlineData(new byte[] { 0x01, 0x0A, 0x00 }, "Home")]
+    [InlineData(new byte[] { 0x02, 0x42, 0x00 }, "Up")]
+    [InlineData(new byte[] { 0x02, 0x42, 0x00, 0x00 }, "Up")]
+    [InlineData(new byte[] { 0x89, 0x01, 0x00 }, "InputSource")]
+    public void DecodesReportIdAndAlternateUsageFormats(byte[] report, string expected)
+    {
+        Assert.True(G9N9NEtwPacketParser.TryDecodeReport(0x0029, report, out string key, out bool down));
+        Assert.Equal(expected, key);
+        Assert.True(down);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x01, 0x00, 0x00 })]
+    [InlineData(new byte[] { 0x02, 0x00, 0x00 })]
+    [InlineData(new byte[] { 0x02, 0x00, 0x00, 0x00 })]
+    public void RecognizesReportIdReleaseFormats(byte[] report)
+    {
+        Assert.True(G9N9NEtwPacketParser.TryDecodeReport(0x0029, report, out string key, out bool down));
+        Assert.Empty(key);
+        Assert.False(down);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0xFF })]
+    [InlineData(new byte[] { 0xFF, 0x00 })]
+    [InlineData(new byte[] { 0x03, 0xFF, 0x00 })]
+    [InlineData(new byte[] { 0x0A, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00 })]
+    public void RejectsUnknownNonZeroPayloadInsteadOfTreatingItAsRelease(byte[] report)
+    {
+        Assert.False(G9N9NEtwPacketParser.TryDecodeReport(0x0029, report, out string key, out bool down));
+        Assert.Empty(key);
+        Assert.False(down);
+    }
+
+    [Fact]
+    public void RejectsUnknownAttributeEvenWhenPayloadLooksLikeAKey()
+    {
+        Assert.False(G9N9NEtwPacketParser.TryDecodeReport(0x0030, [0x0A], out _, out _));
+    }
+
     private static byte[] BuildAclPacket(ushort attribute, byte[] att)
     {
         att[1] = (byte)(attribute & 0xFF);
