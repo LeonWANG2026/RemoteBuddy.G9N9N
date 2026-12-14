@@ -38,7 +38,10 @@ public partial class MainWindow : Window
         {
             EnableKeyActionsCheck.IsChecked = false;
             EnableKeyActionsCheck.IsEnabled = false;
-            AppendLog("G9N9N ETW 连接绑定已丢失，按键映射自动关闭。");
+            _etw.Stop();
+            EtwStartButton.IsEnabled = true;
+            EtwStopButton.IsEnabled = false;
+            AppendLog("G9N9N ETW 连接绑定已丢失，按键映射自动关闭。重新连接后请重新启动监控。");
         });
         _etw.CandidateButton += (_, edge) =>
             Dispatcher.BeginInvoke(() => ProcessButtonCandidate(edge));
