@@ -38,6 +38,8 @@ public partial class MainWindow : Window
         {
             EnableKeyActionsCheck.IsChecked = false;
             EnableKeyActionsCheck.IsEnabled = false;
+            _repeatTimer.Stop();
+            _repeatButton = null;
             _etw.Stop();
             EtwStartButton.IsEnabled = true;
             EtwStopButton.IsEnabled = false;
