@@ -252,7 +252,8 @@ public partial class MainWindow : Window
         }
         if (_voice.State is VoiceSessionState.Opening or VoiceSessionState.Streaming)
             return;
-        if (_voice.Capabilities is null)
+        AtvvCapabilities? negotiatedCapabilities = _voice.Capabilities;
+        if (negotiatedCapabilities is null)
         {
             AppendLog("ATVV 能力协商尚未完成或设备能力不受支持，暂不能启动语音。请重新连接遥控器。");
             return;
@@ -266,7 +267,7 @@ public partial class MainWindow : Window
             _captureFallbackSent = false;
             _micOpenFallbackTimer.Stop();
             _micOpenFallbackTimer.Interval = TimeSpan.FromMilliseconds(
-                _voice.Capabilities.Version >= 0x0100
+                negotiatedCapabilities.Version >= 0x0100
                     ? AtvvProtocol.CaptureModeOpenFallbackDelayMs
                     : AtvvProtocol.MicOpenResponseTimeoutMs);
             _micOpenFallbackTimer.Start();
