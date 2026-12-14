@@ -55,7 +55,7 @@ public sealed class BthPortEtwMonitor : IDisposable
                 var session = new TraceEventSession(_sessionName) { StopOnDispose = true };
                 created = session;
                 session.Source.Dynamic.All += OnEvent;
-                session.EnableProvider(ProviderGuid, TraceEventLevel.Informational, HciRawKeyword);
+                session.EnableProvider(ProviderGuid, TraceEventLevel.Verbose, HciRawKeyword);
                 _session = session;
                 _ = Task.Run(() =>
                 {
