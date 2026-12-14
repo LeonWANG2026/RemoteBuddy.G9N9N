@@ -1,0 +1,22 @@
+name: Build
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore
+        run: dotnet restore .\RemoteBuddy.G9N9N.sln
+      - name: Build
+        run: dotnet build .\RemoteBuddy.G9N9N.sln --configuration Release --no-restore
+      - name: Test
+        run: dotnet test .\RemoteBuddy.G9N9N.sln --configuration Release --no-build
