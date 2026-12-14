@@ -211,10 +211,24 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         for (int attempt = 0; ; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            GattCommunicationStatus status =
-                await characteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
-                    GattClientCharacteristicConfigurationDescriptorValue.Notify);
-            LogMessage($"{name} CCCD 写入结果：Status={status}；Attempt={attempt + 1}。");
+            GattCommunicationStatus status;
+            try
+            {
+                // The WithResult API exposes a GATT protocol error separately
+                // from WinRT exceptions, which is essential for distinguishing
+                // a remote ATT rejection from a Windows-side CCCD failure.
+                GattWriteResult writeResult =
+                    await characteristic.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
+                        GattClientCharacteristicConfigurationDescriptorValue.Notify);
+                status = writeResult.Status;
+                LogMessage($"{name} CCCD 写入结果：Status={status}；ProtocolError={(writeResult.ProtocolError.HasValue ? $"0x{writeResult.ProtocolError.Value:X2}" : "(none)")}；Attempt={attempt + 1}。");
+            }
+            catch (System.Runtime.InteropServices.COMException ex)
+                when (unchecked((uint)ex.HResult) == 0x80650003)
+            {
+                LogMessage($"{name} CCCD 标准订阅 API 抛出 0x80650003（The attribute cannot be written）。尝试直接检查并写入 UUID 0x2902 描述符，以区分 WinRT helper 路径与描述符本身的写入问题。");
+                status = await TryWriteCccdDescriptorDirectlyAsync(characteristic, name, cancellationToken);
+            }
 
             if (status == GattCommunicationStatus.Success)
             {
@@ -230,6 +244,68 @@ public sealed class G9N9NBleClient : IAsyncDisposable
             int delay = retryDelaysMs[attempt];
             LogMessage($"{name} CCCD 暂时不可达，{delay} ms 后重试（第 {attempt + 1} 次重试）。");
             await Task.Delay(delay, cancellationToken);
+        }
+    }
+
+    private static readonly Guid ClientCharacteristicConfigurationDescriptorUuid =
+        new("00002902-0000-1000-8000-00805F9B34FB");
+
+    /// <summary>
+    /// Diagnostic fallback for WinRT's CCCD helper throwing 0x80650003.
+    /// This still writes the standard CCCD (0x2902) with the Notify bit set;
+    /// it never treats a failed write as a successful subscription.
+    /// </summary>
+    private async Task<GattCommunicationStatus> TryWriteCccdDescriptorDirectlyAsync(
+        GattCharacteristic characteristic,
+        string name,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        GattDescriptorsResult descriptors =
+            await characteristic.GetDescriptorsForUuidAsync(
+                ClientCharacteristicConfigurationDescriptorUuid,
+                BluetoothCacheMode.Uncached);
+        LogMessage($"{name} CCCD 直接检查：Status={descriptors.Status}；Count={descriptors.Descriptors.Count}。");
+
+        if (descriptors.Status != GattCommunicationStatus.Success || descriptors.Descriptors.Count == 0)
+            throw new InvalidOperationException(
+                $"{name} 的 UUID 0x2902 CCCD 描述符不可枚举：Status={descriptors.Status}；Count={descriptors.Descriptors.Count}。");
+
+        GattDescriptor descriptor = descriptors.Descriptors[0];
+        for (int i = 1; i < descriptors.Descriptors.Count; i++)
+            descriptors.Descriptors[i].Dispose();
+
+        try
+        {
+            try
+            {
+                GattReadResult read = await descriptor.ReadValueAsync(BluetoothCacheMode.Uncached);
+                if (read.Status == GattCommunicationStatus.Success && read.Value is not null)
+                    LogMessage($"{name} CCCD 当前值：{Convert.ToHexString(ReadBytes(read.Value))}。");
+                else
+                    LogMessage($"{name} CCCD 当前值读取失败：Status={read.Status}。");
+            }
+            catch (Exception readException)
+            {
+                LogMessage($"{name} CCCD 当前值读取异常：{readException.GetType().Name}；HRESULT=0x{readException.HResult:X8}；{readException.Message}");
+            }
+
+            using var writer = new DataWriter();
+            writer.WriteBytes([0x01, 0x00]); // CCCD bit 0 = Notifications enabled.
+            GattCommunicationStatus status =
+                await descriptor.WriteValueAsync(writer.DetachBuffer());
+            LogMessage($"{name} CCCD 原始描述符写入结果：Status={status}。");
+            return status;
+        }
+        catch (Exception writeException)
+        {
+            LogMessage($"{name} CCCD 原始描述符写入仍然失败：{writeException.GetType().Name}；HRESULT=0x{writeException.HResult:X8}；{writeException.Message}");
+            throw new InvalidOperationException(
+                $"{name} CCCD 直接写入也失败；这表明问题不只在 WinRT 的订阅 helper 路径。", writeException);
+        }
+        finally
+        {
+            descriptor.Dispose();
         }
     }
 
