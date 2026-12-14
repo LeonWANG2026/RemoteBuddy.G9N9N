@@ -136,6 +136,15 @@ public sealed class AtvvVoiceSession
         SessionId = null;
         Interaction = null;
         Codec = null;
+        SetState(VoiceSessionState.Faulted);
+    }
+
+    public void ResetForDisconnect(string reason)
+    {
+        Diagnostic?.Invoke(this, reason);
+        SessionId = null;
+        Interaction = null;
+        Codec = null;
         Capabilities = null;
         SetState(VoiceSessionState.Faulted);
     }
