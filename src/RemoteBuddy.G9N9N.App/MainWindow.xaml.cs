@@ -279,10 +279,11 @@ public partial class MainWindow : Window
                 var capabilities = AtvvProtocol.ParseCapabilities(packet);
                 if (AtvvProtocol.AcceptsCapabilities(capabilities))
                 {
-                    _audioDecoder = new AtvvAudioStreamDecoder(capabilities!);
-                    _audioDecoder.Diagnostic += (_, message) => UiLog(message);
-                    _audioDecoder.PcmDecoded += OnPcmDecoded;
-                    AppendLog($"音频参数：codec=0x{capabilities!.SelectedCodec:X2}, rate={capabilities.SampleRate}Hz, frame={_audioDecoder.FrameSize} bytes。");
+                    var decoder = new AtvvAudioStreamDecoder(capabilities!);
+                    _audioDecoder = decoder;
+                    decoder.Diagnostic += (_, message) => UiLog(message);
+                    decoder.PcmDecoded += OnPcmDecoded;
+                    AppendLog($"音频参数：codec=0x{capabilities!.SelectedCodec:X2}, rate={capabilities!.SampleRate}Hz, frame={decoder.FrameSize} bytes。");
                     StartRecordingIfReady();
                 }
                 else
