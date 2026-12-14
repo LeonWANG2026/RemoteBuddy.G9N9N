@@ -29,6 +29,17 @@ public partial class MainWindow : Window
         InitializeComponent();
         _ble.Log += (_, message) => UiLog(message);
         _etw.Log += (_, message) => UiLog(message);
+        _etw.SourceBound += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            EnableKeyActionsCheck.IsEnabled = true;
+            AppendLog("G9N9N ETW 连接绑定成功。确认按键报告正确后，再手动启用按键映射。");
+        });
+        _etw.SourceLost += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            EnableKeyActionsCheck.IsChecked = false;
+            EnableKeyActionsCheck.IsEnabled = false;
+            AppendLog("G9N9N ETW 连接绑定已丢失，按键映射自动关闭。");
+        });
         _etw.CandidateButton += (_, edge) =>
             Dispatcher.BeginInvoke(() => ProcessButtonCandidate(edge));
         _repeatTimer.Tick += (_, _) =>
@@ -122,7 +133,7 @@ public partial class MainWindow : Window
     {
         AppendLog($"按键候选：{edge.ButtonName} {(edge.IsDown ? "Down" : "Up")}，ACL=0x{edge.ConnectionHandle:X4}，Attribute=0x{edge.AttributeHandle:X4}。");
 
-        if (EnableKeyActionsCheck.IsChecked != true || string.IsNullOrWhiteSpace(edge.ButtonName))
+        if (!_etw.IsBound || EnableKeyActionsCheck.IsChecked != true || string.IsNullOrWhiteSpace(edge.ButtonName))
             return;
 
         if (edge.IsDown)
@@ -145,15 +156,30 @@ public partial class MainWindow : Window
         }
     }
 
-    private void EtwStartButton_Click(object sender, RoutedEventArgs e)
+    private async void EtwStartButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_ble.IsConnected || DeviceList.SelectedItem is not RemoteDevice remote)
+        {
+            AppendLog("请先连接 G9N9N，再启动按键监控。");
+            return;
+        }
+
         try
         {
-            _etw.Start();
+            Guid marker = Guid.NewGuid();
+            _etw.Start(remote.BluetoothAddress, marker);
             EtwStartButton.IsEnabled = false;
             EtwStopButton.IsEnabled = true;
+            await _ble.ProbeEtwBindingAsync(marker);
+            AppendLog("已发出绑定探测。按键映射保持关闭，直到 ETW 确认该 G9N9N 的 ACL 连接。");
         }
-        catch (Exception ex) { AppendLog($"按键监控启动失败：{ex.Message}"); }
+        catch (Exception ex)
+        {
+            AppendLog($"按键监控启动失败：{ex.Message}");
+            _etw.Stop();
+            EtwStartButton.IsEnabled = true;
+            EtwStopButton.IsEnabled = false;
+        }
     }
 
     private void EtwStopButton_Click(object sender, RoutedEventArgs e)
@@ -166,6 +192,9 @@ public partial class MainWindow : Window
     private async void DisconnectButton_Click(object sender, RoutedEventArgs e)
     {
         _keepAliveTimer.Stop();
+        _etw.Stop();
+        EtwStartButton.IsEnabled = true;
+        EtwStopButton.IsEnabled = false;
         StopRecording();
         await _ble.DisconnectAsync();
         ConnectionStatus.Text = "尚未连接";
