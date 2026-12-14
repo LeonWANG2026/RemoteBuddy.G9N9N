@@ -80,7 +80,7 @@ public sealed class BthPortEtwMonitor : IDisposable
 
     private void OnEvent(TraceEvent data)
     {
-        if (data.ID != 402 || data.ProviderGuid != ProviderGuid)
+        if ((int)data.ID != 402 || data.ProviderGuid != ProviderGuid)
             return;
 
         try
@@ -141,9 +141,9 @@ public sealed class BthPortEtwMonitor : IDisposable
                     _heldButtons[connection] = button;
                     current = new G9N9NButtonEdge(button, true, attribute, connection);
                 }
-                else if (_heldButtons.Remove(connection, out string? released))
+                else if (_heldButtons.Remove(connection, out string? releasedButton))
                 {
-                    current = new G9N9NButtonEdge(released, false, attribute, connection);
+                    current = new G9N9NButtonEdge(releasedButton, false, attribute, connection);
                 }
             }
 
