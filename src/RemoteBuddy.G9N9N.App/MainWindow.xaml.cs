@@ -14,6 +14,9 @@ public partial class MainWindow : Window
     private readonly AtvvVoiceSession _voice = new();
     private readonly DispatcherTimer _keepAliveTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly object _audioLock = new();
+    private readonly WindowsKeyActionExecutor _keyExecutor = new();
+    private readonly DispatcherTimer _repeatTimer = new() { Interval = TimeSpan.FromMilliseconds(700) };
+    private string? _repeatButton;
     private AtvvAudioStreamDecoder? _audioDecoder;
     private WavPcmWriter? _wavWriter;
     private string? _recordingPath;
@@ -24,7 +27,16 @@ public partial class MainWindow : Window
         _ble.Log += (_, message) => UiLog(message);
         _etw.Log += (_, message) => UiLog(message);
         _etw.CandidateButton += (_, edge) =>
-            UiLog($"按键候选：{edge.ButtonName} {(edge.IsDown ? "Down" : "Up")}，ACL=0x{edge.ConnectionHandle:X4}，Attribute=0x{edge.AttributeHandle:X4}。当前仅诊断，不执行系统动作。");
+            Dispatcher.BeginInvoke(() => ProcessButtonCandidate(edge));
+        _repeatTimer.Tick += (_, _) =>
+        {
+            _repeatTimer.Interval = TimeSpan.FromMilliseconds(85);
+            if (_repeatButton is not null && EnableKeyActionsCheck.IsChecked == true)
+            {
+                try { _keyExecutor.Execute(_repeatButton); }
+                catch (Exception ex) { AppendLog($"按键动作失败：{ex.Message}"); _repeatTimer.Stop(); }
+            }
+        };
         _ble.ControlPacketReceived += OnControlPacketReceived;
         _ble.AudioPacketReceived += OnAudioPacketReceived;
         _voice.Diagnostic += (_, message) => UiLog(message);
@@ -82,6 +94,33 @@ public partial class MainWindow : Window
             await _ble.DisconnectAsync();
         }
         finally { SetBusy(false); }
+    }
+
+    private void ProcessButtonCandidate(RemoteBuddy.G9N9N.Core.Protocols.G9N9NButtonEdge edge)
+    {
+        AppendLog($"按键候选：{edge.ButtonName} {(edge.IsDown ? "Down" : "Up")}，ACL=0x{edge.ConnectionHandle:X4}，Attribute=0x{edge.AttributeHandle:X4}。");
+
+        if (EnableKeyActionsCheck.IsChecked != true || string.IsNullOrWhiteSpace(edge.ButtonName))
+            return;
+
+        if (edge.IsDown)
+        {
+            try { _keyExecutor.Execute(edge.ButtonName); }
+            catch (Exception ex) { AppendLog($"按键动作失败：{ex.Message}"); }
+
+            if (G9N9NDefaultMappings.RepeatOnHold.Contains(edge.ButtonName))
+            {
+                _repeatButton = edge.ButtonName;
+                _repeatTimer.Stop();
+                _repeatTimer.Interval = TimeSpan.FromMilliseconds(700);
+                _repeatTimer.Start();
+            }
+        }
+        else if (string.Equals(_repeatButton, edge.ButtonName, StringComparison.OrdinalIgnoreCase))
+        {
+            _repeatTimer.Stop();
+            _repeatButton = null;
+        }
     }
 
     private void EtwStartButton_Click(object sender, RoutedEventArgs e)
@@ -280,6 +319,7 @@ public partial class MainWindow : Window
     protected override async void OnClosed(EventArgs e)
     {
         _keepAliveTimer.Stop();
+        _repeatTimer.Stop();
         StopRecording();
         _etw.Dispose();
         await _ble.DisposeAsync();
