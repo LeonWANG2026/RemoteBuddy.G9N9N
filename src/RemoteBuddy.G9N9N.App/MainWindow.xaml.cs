@@ -487,15 +487,31 @@ public partial class MainWindow : Window
 
     private async Task SendKeepAliveAsync()
     {
+        // A slow BLE write must not overlap the next 8-second timer tick.
+        if (Interlocked.Exchange(ref _keepAliveWritePending, 1) != 0)
+            return;
+
         try
         {
-            if (_voice.State == VoiceSessionState.Streaming && _voice.SessionId.HasValue)
-                await _ble.WriteAsync(_voice.BuildKeepAliveCommand());
+            if (_voice.State != VoiceSessionState.Streaming || !_voice.SessionId.HasValue)
+                return;
+
+            await _ble.WriteAsync(_voice.BuildKeepAliveCommand());
+            _keepAliveConsecutiveFailures = 0;
         }
         catch (Exception ex)
         {
-            _keepAliveTimer.Stop();
-            _voice.MarkTransportFailure($"MIC_EXTEND 失败：{ex.Message}");
+            _keepAliveConsecutiveFailures++;
+            AppendLog($"MIC_EXTEND 失败（连续 {_keepAliveConsecutiveFailures}/2 次）：{ex.Message}");
+            if (_keepAliveConsecutiveFailures >= 2)
+            {
+                _keepAliveTimer.Stop();
+                _voice.MarkTransportFailure($"MIC_EXTEND 连续失败：{ex.Message}");
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _keepAliveWritePending, 0);
         }
     }
 
