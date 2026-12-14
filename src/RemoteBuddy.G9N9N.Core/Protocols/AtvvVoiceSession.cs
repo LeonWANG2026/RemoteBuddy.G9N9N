@@ -13,6 +13,7 @@ public enum VoiceSessionState
 public sealed class AtvvVoiceSession
 {
     public VoiceSessionState State { get; private set; } = VoiceSessionState.Idle;
+    public AtvvCapabilities? Capabilities { get; private set; }
     public byte? SessionId { get; private set; }
     public event EventHandler<VoiceSessionState>? StateChanged;
     public event EventHandler<byte[]>? AudioPacketReceived;
@@ -57,6 +58,7 @@ public sealed class AtvvVoiceSession
         if (packet[0] == AtvvProtocol.CapabilitiesResponse)
         {
             var capabilities = AtvvProtocol.ParseCapabilities(packet);
+            Capabilities = capabilities;
             Diagnostic?.Invoke(this, capabilities is null
                 ? "Capabilities response could not be parsed; preserve packet for protocol review."
                 : $"Capabilities: version={capabilities.Version:X4}, codecs={capabilities.Codecs:X2}, sampleRate={capabilities.SampleRate}.");
