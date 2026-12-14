@@ -48,7 +48,7 @@
                 <Button x:Name="EtwStartButton" Content="启动按键监控" Click="EtwStartButton_Click" />
                 <Button x:Name="EtwStopButton" Content="停止按键监控" Click="EtwStopButton_Click" IsEnabled="False" />
                 <CheckBox x:Name="EnableKeyActionsCheck" Content="启用按键映射（默认关闭）"
-                          VerticalAlignment="Center" Margin="10,0,0,0" IsChecked="False" />
+                          VerticalAlignment="Center" Margin="10,0,0,0" IsChecked="False" IsEnabled="False" />
                 <TextBlock x:Name="VoiceStatus" Text="语音：空闲"
                            VerticalAlignment="Center" Margin="12,0,0,0" />
             </WrapPanel>
