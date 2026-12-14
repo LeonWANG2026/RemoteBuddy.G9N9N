@@ -13,7 +13,9 @@ public partial class MainWindow : Window
     private readonly BthPortEtwMonitor _etw = new();
     private readonly AtvvVoiceSession _voice = new();
     private readonly DispatcherTimer _keepAliveTimer = new() { Interval = TimeSpan.FromSeconds(8) };
-    private readonly DispatcherTimer _micOpenFallbackTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private readonly DispatcherTimer _micOpenFallbackTimer = new() { Interval = TimeSpan.FromMilliseconds(AtvvProtocol.CaptureModeOpenFallbackDelayMs) };
+    private readonly DispatcherTimer _noAudioTimer = new() { Interval = TimeSpan.FromMilliseconds(AtvvProtocol.NoAudioWatchdogMs) };
+    private DateTimeOffset? _hostOpenAt;
     private DateTimeOffset? _voiceKeyDownAt;
     private bool _handsFreeMode;
     private readonly object _audioLock = new();
@@ -67,15 +69,32 @@ public partial class MainWindow : Window
             if (state == VoiceSessionState.Streaming)
             {
                 _micOpenFallbackTimer.Stop();
+                _noAudioTimer.Stop();
+                _noAudioTimer.Start();
+                if (_voice.Interaction == AtvvProtocol.InteractionHoldToTalk)
+                {
+                    _handsFreeMode = true;
+                    AppendLog("设备报告 HoldToTalk 交互模式，进入免提会话状态。");
+                }
                 StartRecordingIfReady();
             }
             if (state is VoiceSessionState.Idle or VoiceSessionState.Faulted)
             {
                 _micOpenFallbackTimer.Stop();
+                _noAudioTimer.Stop();
                 StopRecording();
             }
         });
         _keepAliveTimer.Tick += async (_, _) => await SendKeepAliveAsync();
+        _noAudioTimer.Tick += (_, _) =>
+        {
+            _noAudioTimer.Stop();
+            if (_voice.State == VoiceSessionState.Streaming)
+            {
+                _keepAliveTimer.Stop();
+                _voice.MarkTransportFailure($"连续 {AtvvProtocol.NoAudioWatchdogMs} ms 未收到音频通知。");
+            }
+        };
         _micOpenFallbackTimer.Tick += async (_, _) =>
         {
             _micOpenFallbackTimer.Stop();
@@ -84,6 +103,7 @@ public partial class MainWindow : Window
             {
                 AppendLog("Playback 模式未收到 AudioStart，尝试 G9N9N Capture 模式 MIC_OPEN。");
                 await _ble.WriteAsync(_voice.BuildOpenCommand(0x01));
+                _hostOpenAt = DateTimeOffset.UtcNow;
             }
             catch (Exception ex) { _voice.MarkTransportFailure($"Capture 模式 MIC_OPEN 失败：{ex.Message}"); }
         };
@@ -198,6 +218,7 @@ public partial class MainWindow : Window
     private async void DisconnectButton_Click(object sender, RoutedEventArgs e)
     {
         _keepAliveTimer.Stop();
+        _noAudioTimer.Stop();
         _etw.Stop();
         EtwStartButton.IsEnabled = true;
         EtwStopButton.IsEnabled = false;
@@ -225,6 +246,7 @@ public partial class MainWindow : Window
         {
             _voice.MarkOpenRequested();
             await _ble.WriteAsync(_voice.BuildOpenCommand());
+            _hostOpenAt = DateTimeOffset.UtcNow;
             _micOpenFallbackTimer.Stop();
             _micOpenFallbackTimer.Start();
             AppendLog("Playback 模式 MIC_OPEN 已发送，等待 AudioStart 确认。");
@@ -274,7 +296,13 @@ public partial class MainWindow : Window
 
             if (packet.Length > 0 && packet[0] == AtvvProtocol.StartSearch)
             {
-                if (!_voiceKeyDownAt.HasValue)
+                bool insideHostAnswerWindow = _hostOpenAt.HasValue &&
+                    DateTimeOffset.UtcNow - _hostOpenAt.Value < TimeSpan.FromMilliseconds(AtvvProtocol.HostOpenAnswerWindowMs);
+                if (insideHostAnswerWindow && _voice.State == VoiceSessionState.Streaming)
+                {
+                    AppendLog("忽略主机 MIC_OPEN 响应窗口内的 StartSearch。");
+                }
+                else if (!_voiceKeyDownAt.HasValue)
                 {
                     _voiceKeyDownAt = DateTimeOffset.UtcNow;
                     if (_voice.State is VoiceSessionState.Idle or VoiceSessionState.Faulted)
@@ -340,6 +368,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        _noAudioTimer.Stop();
+        _noAudioTimer.Start();
         decoder.Append(packet);
     }
 
@@ -432,6 +462,7 @@ public partial class MainWindow : Window
     {
         _keepAliveTimer.Stop();
         _micOpenFallbackTimer.Stop();
+        _noAudioTimer.Stop();
         _repeatTimer.Stop();
         StopRecording();
         _etw.Dispose();
