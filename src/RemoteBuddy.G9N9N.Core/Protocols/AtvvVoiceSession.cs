@@ -110,10 +110,10 @@ public sealed class AtvvVoiceSession
     public byte[] BuildCloseCommand()
     {
         ushort version = Capabilities?.Version ?? 0x0100;
-        if (version < 0x0100 || SessionId is null)
+        if (version < 0x0100)
         {
             SetState(VoiceSessionState.Stopping);
-            return AtvvProtocol.BuildMicrophoneClose(0, version < 0x0100 ? version : (ushort)0x0004);
+            return AtvvProtocol.BuildMicrophoneClose(0, version);
         }
         if (SessionId is not byte id)
             throw new InvalidOperationException("This firmware did not provide a session ID; close command is not sent blindly.");
