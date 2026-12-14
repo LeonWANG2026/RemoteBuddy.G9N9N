@@ -78,14 +78,21 @@ public sealed class AtvvVoiceSession
         AudioPacketReceived?.Invoke(this, packet.ToArray());
     }
 
-    public byte[] BuildOpenCommand(byte mode = 0x00) => AtvvProtocol.BuildMicrophoneOpen(mode);
+    public byte[] BuildOpenCommand(byte mode = 0x00) =>
+        AtvvProtocol.BuildMicrophoneOpen(mode, 0x02, Capabilities?.Version ?? 0x0100);
 
     public byte[] BuildCloseCommand()
     {
+        ushort version = Capabilities?.Version ?? 0x0100;
+        if (version < 0x0100)
+        {
+            SetState(VoiceSessionState.Stopping);
+            return AtvvProtocol.BuildMicrophoneClose(0, version);
+        }
         if (SessionId is not byte id)
             throw new InvalidOperationException("This firmware did not provide a session ID; close command is not sent blindly.");
         SetState(VoiceSessionState.Stopping);
-        return AtvvProtocol.BuildMicrophoneClose(id);
+        return AtvvProtocol.BuildMicrophoneClose(id, version);
     }
 
     public byte[] BuildKeepAliveCommand()
