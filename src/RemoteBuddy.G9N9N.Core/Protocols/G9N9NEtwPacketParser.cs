@@ -10,7 +10,6 @@ public static class G9N9NEtwPacketParser
     public const ushort PrimaryInputAttribute = 0x0029;
     public const ushort ShortReportAttribute = 0x0046;
     private const byte AclReceived = 3;
-    private const byte AclSent = 4;
 
     public static bool TryReadAclAttPacket(
         ReadOnlySpan<byte> packet,
