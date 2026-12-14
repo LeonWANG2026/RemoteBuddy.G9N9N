@@ -39,6 +39,14 @@ public sealed class AtvvProtocolTests
         Assert.Equal(120, capabilities.ReportedFrameSize);
     }
 
+
+    [Fact]
+    public void BuildsLegacyMicrophoneCommandsWithoutSessionId()
+    {
+        Assert.Equal(new byte[] { 0x0C, 0x00, 0x02 }, AtvvProtocol.BuildMicrophoneOpen(version: 0x0004));
+        Assert.Equal(new byte[] { 0x0D }, AtvvProtocol.BuildMicrophoneClose(0, version: 0x0004));
+    }
+
     [Fact]
     public void ParsesAudioSyncAndRejectsInvalidStepIndex()
     {
