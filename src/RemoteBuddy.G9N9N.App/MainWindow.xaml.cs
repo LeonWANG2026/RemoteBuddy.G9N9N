@@ -359,6 +359,10 @@ public partial class MainWindow : Window
                 _voice.HandleControl(packet);
             }
 
+            if (packet.Length > 0 && packet[0] == AtvvProtocol.CapabilitiesResponse &&
+                _voiceKeyDownAt.HasValue && _voice.State == VoiceSessionState.Idle)
+                await OpenVoiceSessionAsync();
+
             if (_voice.State == VoiceSessionState.Streaming)
                 _keepAliveTimer.Start();
             else
