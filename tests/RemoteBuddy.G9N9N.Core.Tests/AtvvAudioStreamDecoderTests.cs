@@ -35,18 +35,13 @@ public sealed class AtvvAudioStreamDecoderTests
     }
 
     [Fact]
-    public void InBandFrameUsesHeaderPredictorAndStepIndex()
+    public void LargeG9N9NFrameIsStillDecodedAsRawAdpcm()
     {
         var decoder = new AtvvAudioStreamDecoder(new AtvvCapabilities(0x0100, 0x02, 0x03, 134, 0x02, 16_000));
         short[]? decoded = null;
         decoder.PcmDecoded += (_, samples) => decoded = samples;
-        byte[] frame = new byte[134];
-        frame[3] = 0x03;
-        frame[4] = 0xE8;
-        frame[5] = 10;
-        decoder.Append(frame);
+        decoder.Append(new byte[134]);
         Assert.NotNull(decoded);
-        Assert.True(decoded!.Length > 0);
-        Assert.True(decoded[0] >= 1000);
+        Assert.Equal(268, decoded!.Length);
     }
 }
