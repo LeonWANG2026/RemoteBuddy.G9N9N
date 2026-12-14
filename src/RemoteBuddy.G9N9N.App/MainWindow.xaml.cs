@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Threading;
 using RemoteBuddy.G9N9N.App.Bluetooth;
+using RemoteBuddy.G9N9N.Core.Audio;
 using RemoteBuddy.G9N9N.Core.Protocols;
 
 namespace RemoteBuddy.G9N9N.App;
@@ -10,6 +11,10 @@ public partial class MainWindow : Window
     private readonly G9N9NBleClient _ble = new();
     private readonly AtvvVoiceSession _voice = new();
     private readonly DispatcherTimer _keepAliveTimer = new() { Interval = TimeSpan.FromSeconds(8) };
+    private readonly object _audioLock = new();
+    private AtvvAudioStreamDecoder? _audioDecoder;
+    private WavPcmWriter? _wavWriter;
+    private string? _recordingPath;
 
     public MainWindow()
     {
@@ -22,12 +27,14 @@ public partial class MainWindow : Window
         {
             VoiceStatus.Text = $"语音：{state}";
             VoiceStopButton.IsEnabled = state == VoiceSessionState.Streaming;
+            if (state == VoiceSessionState.Streaming) StartRecordingIfReady();
+            if (state is VoiceSessionState.Idle or VoiceSessionState.Faulted) StopRecording();
         });
         _keepAliveTimer.Tick += async (_, _) => await SendKeepAliveAsync();
 
         AppendLog("程序启动。目标设备：G9N9N（VID 18D1 / PID 9450）。");
         AppendLog("BLE 扫描、ATVV GATT 连接与语音会话状态机已接入。");
-        AppendLog("音频帧格式仍需实机抓包验证；当前只记录原始通知，不输出伪造音频。");
+        AppendLog("音频采用协商帧长重组和 IMA ADPCM 解码；输出 WAV，需实机验证音频帧布局。");
     }
 
     private async void ScanButton_Click(object sender, RoutedEventArgs e)
@@ -61,6 +68,7 @@ public partial class MainWindow : Window
             await _ble.ConnectAsync(remote);
             ConnectionStatus.Text = $"已连接：{remote.Name}";
             VoiceStartButton.IsEnabled = true;
+            DisconnectButton.IsEnabled = true;
         }
         catch (Exception ex)
         {
@@ -74,16 +82,15 @@ public partial class MainWindow : Window
     private async void DisconnectButton_Click(object sender, RoutedEventArgs e)
     {
         _keepAliveTimer.Stop();
+        StopRecording();
         await _ble.DisconnectAsync();
         ConnectionStatus.Text = "尚未连接";
         VoiceStartButton.IsEnabled = false;
         VoiceStopButton.IsEnabled = false;
     }
 
-    private async void VoiceStartButton_Click(object sender, RoutedEventArgs e)
-    {
+    private async void VoiceStartButton_Click(object sender, RoutedEventArgs e) =>
         await OpenVoiceSessionAsync();
-    }
 
     private async Task OpenVoiceSessionAsync()
     {
@@ -121,6 +128,26 @@ public partial class MainWindow : Window
     {
         await Dispatcher.InvokeAsync(async () =>
         {
+            if (packet.Length > 0 && packet[0] == AtvvProtocol.CapabilitiesResponse)
+            {
+                var capabilities = AtvvProtocol.ParseCapabilities(packet);
+                if (capabilities is not null)
+                {
+                    _audioDecoder = new AtvvAudioStreamDecoder(capabilities);
+                    _audioDecoder.Diagnostic += (_, message) => UiLog(message);
+                    _audioDecoder.PcmDecoded += OnPcmDecoded;
+                    AppendLog($"音频参数：codec=0x{capabilities.SelectedCodec:X2}, rate={capabilities.SampleRate}Hz, frame={_audioDecoder.FrameSize} bytes。");
+                    StartRecordingIfReady();
+                }
+            }
+
+            if (packet.Length > 0 && packet[0] == AtvvProtocol.AudioSync &&
+                AtvvProtocol.TryParseAudioSync(packet, out short predictor, out byte step, out ushort frameNumber))
+            {
+                _audioDecoder?.Synchronize(predictor, step, frameNumber);
+                AppendLog($"AUDIO_SYNC：predictor={predictor}, step={step}, frame={frameNumber}。");
+            }
+
             _voice.HandleControl(packet);
             if (packet.Length > 0 && packet[0] == AtvvProtocol.StartSearch)
                 await OpenVoiceSessionAsync();
@@ -134,8 +161,67 @@ public partial class MainWindow : Window
 
     private void OnAudioPacketReceived(object? sender, byte[] packet)
     {
-        _voice.HandleAudio(packet);
-        UiLog($"Audio RX：{packet.Length} bytes（{Convert.ToHexString(packet.AsSpan(0, Math.Min(packet.Length, 24)))}{(packet.Length > 24 ? "…" : "")}）");
+        if (_voice.State != VoiceSessionState.Streaming)
+            return;
+
+        if (_audioDecoder is null)
+        {
+            UiLog("收到音频通知，但尚未收到有效能力协商；暂不解码。");
+            return;
+        }
+
+        _audioDecoder.Append(packet);
+    }
+
+    private void OnPcmDecoded(object? sender, short[] samples)
+    {
+        lock (_audioLock)
+        {
+            if (_wavWriter is null) return;
+            try { _wavWriter.WriteSamples(samples); }
+            catch (Exception ex) { UiLog($"WAV 写入失败：{ex.Message}"); }
+        }
+    }
+
+    private void StartRecordingIfReady()
+    {
+        if (_voice.State != VoiceSessionState.Streaming || _audioDecoder is null)
+            return;
+
+        lock (_audioLock)
+        {
+            if (_wavWriter is not null) return;
+            try
+            {
+                string folder = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    "RemoteBuddy.G9N9N", "Recordings");
+                Directory.CreateDirectory(folder);
+                _recordingPath = Path.Combine(folder, $"G9N9N-{DateTime.Now:yyyyMMdd-HHmmss}.wav");
+                _wavWriter = new WavPcmWriter(_recordingPath, (int)_audioDecoder.SampleRate);
+                AppendLog($"开始保存解码音频：{_recordingPath}");
+            }
+            catch (Exception ex) { AppendLog($"无法创建 WAV 文件：{ex.Message}"); }
+        }
+    }
+
+    private void StopRecording()
+    {
+        lock (_audioLock)
+        {
+            if (_wavWriter is null) return;
+            try
+            {
+                _wavWriter.Dispose();
+                AppendLog($"WAV 已完成：{_recordingPath}");
+            }
+            catch (Exception ex) { AppendLog($"结束 WAV 录制失败：{ex.Message}"); }
+            finally
+            {
+                _wavWriter = null;
+                _recordingPath = null;
+            }
+        }
     }
 
     private async Task SendKeepAliveAsync()
@@ -171,6 +257,7 @@ public partial class MainWindow : Window
     protected override async void OnClosed(EventArgs e)
     {
         _keepAliveTimer.Stop();
+        StopRecording();
         await _ble.DisposeAsync();
         base.OnClosed(e);
     }
