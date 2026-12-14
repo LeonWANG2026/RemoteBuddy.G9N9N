@@ -132,8 +132,12 @@ public sealed class BthPortEtwMonitor : IDisposable
 
                 if (isDown)
                 {
-                    if (_heldButtons.TryGetValue(connection, out string? previous) && previous != button)
+                    if (_heldButtons.TryGetValue(connection, out string? previous))
+                    {
+                        if (string.Equals(previous, button, StringComparison.Ordinal))
+                            return; // Ignore repeated ETW reports; the UI owns long-hold repeat timing.
                         released = new G9N9NButtonEdge(previous, false, attribute, connection);
+                    }
                     _heldButtons[connection] = button;
                     current = new G9N9NButtonEdge(button, true, attribute, connection);
                 }
