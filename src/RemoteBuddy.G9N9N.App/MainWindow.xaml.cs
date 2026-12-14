@@ -231,7 +231,7 @@ public partial class MainWindow : Window
     {
         _keepAliveTimer.Stop();
         _noAudioTimer.Stop();
-        _voice.MarkTransportFailure("用户主动断开蓝牙连接。");
+        _voice.ResetForDisconnect("用户主动断开蓝牙连接。");
         _voiceKeyDownAt = null;
         _handsFreeMode = false;
         _etw.Stop();
