@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _micOpenFallbackTimer = new() { Interval = TimeSpan.FromMilliseconds(AtvvProtocol.CaptureModeOpenFallbackDelayMs) };
     private readonly DispatcherTimer _noAudioTimer = new() { Interval = TimeSpan.FromMilliseconds(AtvvProtocol.NoAudioWatchdogMs) };
     private DateTimeOffset? _hostOpenAt;
+    private bool _captureFallbackSent;
     private DateTimeOffset? _voiceKeyDownAt;
     private bool _handsFreeMode;
     private readonly object _audioLock = new();
@@ -99,13 +100,23 @@ public partial class MainWindow : Window
         {
             _micOpenFallbackTimer.Stop();
             if (_voice.State != VoiceSessionState.Opening) return;
-            try
+
+            if (!_captureFallbackSent && (_voice.Capabilities?.Version ?? 0x0100) >= 0x0100)
             {
-                AppendLog("Playback 模式未收到 AudioStart，尝试 G9N9N Capture 模式 MIC_OPEN。");
-                await _ble.WriteAsync(_voice.BuildOpenCommand(0x01));
-                _hostOpenAt = DateTimeOffset.UtcNow;
+                try
+                {
+                    _captureFallbackSent = true;
+                    AppendLog("Playback 模式未收到 AudioStart，尝试 G9N9N Capture 模式 MIC_OPEN。");
+                    await _ble.WriteAsync(_voice.BuildOpenCommand(0x01));
+                    _hostOpenAt = DateTimeOffset.UtcNow;
+                    _micOpenFallbackTimer.Interval = TimeSpan.FromMilliseconds(AtvvProtocol.MicOpenResponseTimeoutMs);
+                    _micOpenFallbackTimer.Start();
+                }
+                catch (Exception ex) { _voice.MarkTransportFailure($"Capture 模式 MIC_OPEN 失败：{ex.Message}"); }
+                return;
             }
-            catch (Exception ex) { _voice.MarkTransportFailure($"Capture 模式 MIC_OPEN 失败：{ex.Message}"); }
+
+            _voice.MarkTransportFailure($"MIC_OPEN 后 {AtvvProtocol.MicOpenResponseTimeoutMs} ms 仍未收到 AudioStart。");
         };
 
         AppendLog("程序启动。目标设备：G9N9N（VID 18D1 / PID 9450）。");
@@ -252,7 +263,12 @@ public partial class MainWindow : Window
             _voice.MarkOpenRequested();
             await _ble.WriteAsync(_voice.BuildOpenCommand());
             _hostOpenAt = DateTimeOffset.UtcNow;
+            _captureFallbackSent = false;
             _micOpenFallbackTimer.Stop();
+            _micOpenFallbackTimer.Interval = TimeSpan.FromMilliseconds(
+                _voice.Capabilities.Version >= 0x0100
+                    ? AtvvProtocol.CaptureModeOpenFallbackDelayMs
+                    : AtvvProtocol.MicOpenResponseTimeoutMs);
             _micOpenFallbackTimer.Start();
             AppendLog("Playback 模式 MIC_OPEN 已发送，等待 AudioStart 确认。");
         }
