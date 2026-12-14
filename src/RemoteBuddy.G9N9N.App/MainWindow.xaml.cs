@@ -237,7 +237,6 @@ public partial class MainWindow : Window
                 AppendLog($"AUDIO_SYNC：predictor={predictor}, step={step}, frame={frameNumber}。");
             }
 
-            _voice.HandleControl(packet);
             if (packet.Length > 0 && packet[0] == AtvvProtocol.StartSearch)
             {
                 if (!_voiceKeyDownAt.HasValue)
