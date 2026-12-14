@@ -81,12 +81,25 @@ public sealed class G9N9NBleClient : IAsyncDisposable
             for (int i = 1; i < serviceResult.Services.Count; i++)
                 serviceResult.Services[i].Dispose();
 
-            stage = "发现 ATVV Transmit 特征";
-            GattCharacteristic transmit = await GetCharacteristicAsync(service, AtvvProtocol.TransmitUuid);
-            stage = "发现 ATVV Audio 特征";
-            GattCharacteristic audio = await GetCharacteristicAsync(service, AtvvProtocol.AudioUuid);
-            stage = "发现 ATVV Control 特征";
-            GattCharacteristic control = await GetCharacteristicAsync(service, AtvvProtocol.ControlUuid);
+            stage = "枚举 ATVV 全部特征";
+            // Match the reference Windows implementation: enumerate the service's
+            // characteristic collection once, then select the three ATVV UUIDs.
+            GattCharacteristicsResult characteristicsResult =
+                await service.GetCharacteristicsAsync(BluetoothCacheMode.Uncached);
+            LogMessage($"ATVV 特征枚举结果：Status={characteristicsResult.Status}；Count={characteristicsResult.Characteristics.Count}。");
+            if (characteristicsResult.Status != GattCommunicationStatus.Success)
+                throw new InvalidOperationException($"枚举 ATVV 特征失败：{characteristicsResult.Status}。");
+
+            GattCharacteristic? transmit = characteristicsResult.Characteristics
+                .FirstOrDefault(ch => ch.Uuid == AtvvProtocol.TransmitUuid);
+            GattCharacteristic? audio = characteristicsResult.Characteristics
+                .FirstOrDefault(ch => ch.Uuid == AtvvProtocol.AudioUuid);
+            GattCharacteristic? control = characteristicsResult.Characteristics
+                .FirstOrDefault(ch => ch.Uuid == AtvvProtocol.ControlUuid);
+            if (transmit is null || audio is null || control is null)
+                throw new InvalidOperationException(
+                    $"ATVV 特征不完整：Transmit={transmit is not null}；Audio={audio is not null}；Control={control is not null}。");
+
             _transmit = transmit;
             _audio = audio;
             _control = control;
@@ -149,14 +162,6 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         LogMessage($"TX {Convert.ToHexString(packet)}");
     }
 
-    private static async Task<GattCharacteristic> GetCharacteristicAsync(GattDeviceService service, Guid uuid)
-    {
-        GattCharacteristicsResult result = await service.GetCharacteristicsForUuidAsync(uuid, BluetoothCacheMode.Uncached);
-        if (result.Status != GattCommunicationStatus.Success || result.Characteristics.Count == 0)
-            throw new InvalidOperationException($"找不到 ATVV 特征 {uuid}：{result.Status}");
-        return result.Characteristics[0];
-    }
-
     private void LogCharacteristic(string name, GattCharacteristic characteristic)
     {
         LogMessage($"{name} 特征诊断：UUID={characteristic.Uuid}；Properties={characteristic.CharacteristicProperties} (0x{(int)characteristic.CharacteristicProperties:X})。");
@@ -165,44 +170,28 @@ public sealed class G9N9NBleClient : IAsyncDisposable
     private async Task EnableNotificationsAsync(GattCharacteristic characteristic, string name)
     {
         GattCharacteristicProperties properties = characteristic.CharacteristicProperties;
-        GattClientCharacteristicConfigurationDescriptorValue mode;
-        if (properties.HasFlag(GattCharacteristicProperties.Notify))
-            mode = GattClientCharacteristicConfigurationDescriptorValue.Notify;
-        else if (properties.HasFlag(GattCharacteristicProperties.Indicate))
-            mode = GattClientCharacteristicConfigurationDescriptorValue.Indicate;
-        else
-            throw new InvalidOperationException($"{name} 特征不支持 Notify 或 Indicate。Properties={properties}。");
+        if (!properties.HasFlag(GattCharacteristicProperties.Notify))
+            throw new InvalidOperationException($"{name} 特征不支持 Notify。Properties={properties}。");
 
-        Guid cccdUuid = new("00002902-0000-1000-8000-00805F9B34FB");
+        LogMessage($"正在启用 {name} 通知：Mode=Notify；Properties={properties}。");
+        // Use the same WinRT API as the independently validated Windows client.
+        // This intentionally removes the extra descriptor-enumeration round trip
+        // and the newer result wrapper from this compatibility test.
         try
         {
-            GattDescriptorsResult descriptorResult = await characteristic.GetDescriptorsAsync(BluetoothCacheMode.Uncached);
-            string descriptorList = descriptorResult.Descriptors.Count == 0
-                ? "(无描述符)"
-                : string.Join(", ", descriptorResult.Descriptors.Select(d => d.Uuid.ToString()));
-            bool hasCccd = descriptorResult.Descriptors.Any(d => d.Uuid == cccdUuid);
-            LogMessage($"{name} 描述符诊断：Status={descriptorResult.Status}；Count={descriptorResult.Descriptors.Count}；CCCD(0x2902)={hasCccd}；列表={descriptorList}。");
-            if (descriptorResult.Status == GattCommunicationStatus.Success && !hasCccd)
-                throw new InvalidOperationException($"{name} 声明支持 {mode}，但服务端未暴露 CCCD 描述符（0x2902）。");
-        }
-        catch (InvalidOperationException)
-        {
-            throw;
+            GattCommunicationStatus status =
+                await characteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
+                    GattClientCharacteristicConfigurationDescriptorValue.Notify);
+            LogMessage($"{name} CCCD 写入结果：Status={status}。");
+            if (status != GattCommunicationStatus.Success)
+                throw new InvalidOperationException($"无法订阅 {name} 通知：Status={status}。");
+            LogMessage($"{name} 通知已启用（Notify）。");
         }
         catch (Exception ex)
         {
-            LogMessage($"{name} 描述符枚举异常：{ex.GetType().Name}；HRESULT=0x{ex.HResult:X8}；{ex.Message}。继续尝试订阅。");
+            LogMessage($"{name} CCCD 写入异常：类型={ex.GetType().FullName}；HRESULT=0x{ex.HResult:X8}；详情={ex}");
+            throw;
         }
-
-        LogMessage($"正在启用 {name} 通知：Mode={mode}；Properties={properties}。");
-        GattWriteResult writeResult = await characteristic.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(mode);
-        string protocolError = writeResult.ProtocolError is byte error
-            ? $"0x{error:X2}"
-            : "(无)";
-        LogMessage($"{name} CCCD 写入结果：Status={writeResult.Status}；ProtocolError={protocolError}。");
-        if (writeResult.Status != GattCommunicationStatus.Success)
-            throw new InvalidOperationException($"无法订阅 {name} 通知：Status={writeResult.Status}；ProtocolError={protocolError}。");
-        LogMessage($"{name} 通知已启用（{mode}）。");
     }
 
     private void OnControlValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)
