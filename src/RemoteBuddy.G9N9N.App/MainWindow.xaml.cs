@@ -48,9 +48,10 @@ public partial class MainWindow : Window
         _repeatTimer.Tick += (_, _) =>
         {
             _repeatTimer.Interval = TimeSpan.FromMilliseconds(85);
-            if (_repeatButton is not null && EnableKeyActionsCheck.IsChecked == true)
+            string? repeatButton = _repeatButton;
+            if (repeatButton is not null && EnableKeyActionsCheck.IsChecked == true)
             {
-                try { _keyExecutor.Execute(_repeatButton); }
+                try { _keyExecutor.Execute(repeatButton); }
                 catch (Exception ex) { AppendLog($"按键动作失败：{ex.Message}"); _repeatTimer.Stop(); }
             }
         };
@@ -330,28 +331,31 @@ public partial class MainWindow : Window
         if (_voice.State != VoiceSessionState.Streaming)
             return;
 
-        if (_audioDecoder is null)
+        AtvvAudioStreamDecoder? decoder = _audioDecoder;
+        if (decoder is null)
         {
             UiLog("收到音频通知，但尚未收到有效能力协商；暂不解码。");
             return;
         }
 
-        _audioDecoder.Append(packet);
+        decoder.Append(packet);
     }
 
     private void OnPcmDecoded(object? sender, short[] samples)
     {
         lock (_audioLock)
         {
-            if (_wavWriter is null) return;
-            try { _wavWriter.WriteSamples(samples); }
+            WavPcmWriter? writer = _wavWriter;
+            if (writer is null) return;
+            try { writer.WriteSamples(samples); }
             catch (Exception ex) { UiLog($"WAV 写入失败：{ex.Message}"); }
         }
     }
 
     private void StartRecordingIfReady()
     {
-        if (_voice.State != VoiceSessionState.Streaming || _audioDecoder is null)
+        AtvvAudioStreamDecoder? decoder = _audioDecoder;
+        if (_voice.State != VoiceSessionState.Streaming || decoder is null)
             return;
 
         lock (_audioLock)
@@ -363,9 +367,10 @@ public partial class MainWindow : Window
                     Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                     "RemoteBuddy.G9N9N", "Recordings");
                 Directory.CreateDirectory(folder);
-                _recordingPath = Path.Combine(folder, $"G9N9N-{DateTime.Now:yyyyMMdd-HHmmss}.wav");
-                _wavWriter = new WavPcmWriter(_recordingPath, (int)_audioDecoder.SampleRate);
-                AppendLog($"开始保存解码音频：{_recordingPath}");
+                string recordingPath = Path.Combine(folder, $"G9N9N-{DateTime.Now:yyyyMMdd-HHmmss}.wav");
+                _recordingPath = recordingPath;
+                _wavWriter = new WavPcmWriter(recordingPath, (int)decoder.SampleRate);
+                AppendLog($"开始保存解码音频：{recordingPath}");
             }
             catch (Exception ex) { AppendLog($"无法创建 WAV 文件：{ex.Message}"); }
         }
@@ -375,16 +380,17 @@ public partial class MainWindow : Window
     {
         lock (_audioLock)
         {
-            if (_wavWriter is null) return;
+            WavPcmWriter? writer = _wavWriter;
+            if (writer is null) return;
+            _wavWriter = null;
             try
             {
-                _wavWriter.Dispose();
+                writer.Dispose();
                 AppendLog($"WAV 已完成：{_recordingPath}");
             }
             catch (Exception ex) { AppendLog($"结束 WAV 录制失败：{ex.Message}"); }
             finally
             {
-                _wavWriter = null;
                 _recordingPath = null;
             }
         }
