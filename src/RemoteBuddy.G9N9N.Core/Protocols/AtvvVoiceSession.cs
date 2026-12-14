@@ -133,6 +133,10 @@ public sealed class AtvvVoiceSession
     public void MarkTransportFailure(string reason)
     {
         Diagnostic?.Invoke(this, reason);
+        SessionId = null;
+        Interaction = null;
+        Codec = null;
+        Capabilities = null;
         SetState(VoiceSessionState.Faulted);
     }
 
