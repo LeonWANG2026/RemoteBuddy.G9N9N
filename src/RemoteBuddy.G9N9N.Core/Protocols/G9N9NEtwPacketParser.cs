@@ -165,6 +165,14 @@ public static class G9N9NEtwPacketParser
 
     private static bool TryMapUsage(ushort usage, out string buttonName, out bool isDown)
     {
+        // Input Source is reported as either 0x0089 or 0x0189 by documented batches.
+        if (usage == 0x0189)
+        {
+            buttonName = "InputSource";
+            isDown = true;
+            return true;
+        }
+
         G9N9NButton? button = G9N9NButtonMap.ByIndex.Values
             .FirstOrDefault(candidate => candidate.ConsumerUsage == usage);
         if (button is not null)
