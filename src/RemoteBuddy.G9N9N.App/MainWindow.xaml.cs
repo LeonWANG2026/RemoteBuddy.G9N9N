@@ -18,6 +18,8 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _noAudioTimer = new() { Interval = TimeSpan.FromMilliseconds(AtvvProtocol.NoAudioWatchdogMs) };
     private DateTimeOffset? _hostOpenAt;
     private bool _captureFallbackSent;
+    private int _keepAliveWritePending;
+    private int _keepAliveConsecutiveFailures;
     private DateTimeOffset? _voiceKeyDownAt;
     private bool _handsFreeMode;
     private readonly object _audioLock = new();
