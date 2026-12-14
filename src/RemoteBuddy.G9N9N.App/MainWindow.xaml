@@ -1,0 +1,59 @@
+<Window x:Class="RemoteBuddy.G9N9N.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="RemoteBuddy.G9N9N" Height="560" Width="860"
+        MinHeight="480" MinWidth="720" WindowStartupLocation="CenterScreen">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <TextBlock Text="RemoteBuddy.G9N9N" FontSize="26" FontWeight="SemiBold" />
+            <TextBlock Text="Google Chromecast Voice Remote · G9N9N only"
+                       Foreground="Gray" Margin="0,4,0,0" />
+        </StackPanel>
+
+        <Border Grid.Row="1" BorderBrush="#D9DDE3" BorderThickness="1"
+                CornerRadius="8" Padding="16" Margin="0,20,0,16">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="遥控器连接状态" FontWeight="SemiBold" />
+                    <TextBlock x:Name="ConnectionStatus" Text="尚未连接"
+                               Foreground="Gray" Margin="0,5,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="扫描设备" IsEnabled="False" />
+                    <Button Content="连接" IsEnabled="False" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBlock Text="运行日志" FontSize="16" FontWeight="SemiBold" />
+            <TextBox x:Name="LogOutput" Grid.Row="1" Margin="0,10,0,0"
+                     IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto" FontFamily="Consolas"
+                     Background="#101820" Foreground="#D7E2EA"
+                     Padding="12" />
+        </Grid>
+
+        <DockPanel Grid.Row="3" Margin="0,16,0,0">
+            <TextBlock Text="音频输出：PCM/WAV · 虚拟麦克风：未安装/未启用"
+                       Foreground="Gray" VerticalAlignment="Center" />
+            <TextBlock DockPanel.Dock="Right" Text="开发版本 · 硬件链路尚待实测"
+                       Foreground="Gray" HorizontalAlignment="Right" />
+        </DockPanel>
+    </Grid>
+</Window>
