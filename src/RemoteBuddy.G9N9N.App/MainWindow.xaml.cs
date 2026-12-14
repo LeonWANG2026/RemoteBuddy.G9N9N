@@ -83,6 +83,7 @@ public partial class MainWindow : Window
             {
                 _micOpenFallbackTimer.Stop();
                 _noAudioTimer.Stop();
+                _audioDecoder?.Reset();
                 StopRecording();
             }
         });
@@ -230,6 +231,9 @@ public partial class MainWindow : Window
     {
         _keepAliveTimer.Stop();
         _noAudioTimer.Stop();
+        _voice.MarkTransportFailure("用户主动断开蓝牙连接。");
+        _voiceKeyDownAt = null;
+        _handsFreeMode = false;
         _etw.Stop();
         EtwStartButton.IsEnabled = true;
         EtwStopButton.IsEnabled = false;
