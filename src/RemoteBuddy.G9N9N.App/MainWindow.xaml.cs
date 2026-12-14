@@ -286,6 +286,7 @@ public partial class MainWindow : Window
 
         try
         {
+            _keepAliveConsecutiveFailures = 0;
             _voice.MarkOpenRequested();
             await _ble.WriteAsync(_voice.BuildOpenCommand());
             _hostOpenAt = DateTimeOffset.UtcNow;
