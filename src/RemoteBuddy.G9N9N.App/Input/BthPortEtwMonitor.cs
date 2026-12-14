@@ -15,7 +15,6 @@ public sealed class BthPortEtwMonitor : IDisposable
     private const ulong HciRawKeyword = 0x8000000000000000UL;
     private readonly object _gate = new();
     private TraceEventSession? _session;
-    private Task? _processingTask;
     private string? _sessionName;
     private readonly Dictionary<ushort, string> _heldButtons = [];
 
@@ -32,6 +31,8 @@ public sealed class BthPortEtwMonitor : IDisposable
         lock (_gate)
         {
             if (_session is not null) return;
+            if (!TraceEventSession.IsElevated())
+                throw new InvalidOperationException("BthPort ETW 实时会话需要管理员权限。请关闭程序后选择“以管理员身份运行”。");
 
             _sessionName = $"RemoteBuddy_G9N9N_BthPort_{Environment.ProcessId}";
             try
@@ -40,7 +41,7 @@ public sealed class BthPortEtwMonitor : IDisposable
                 session.Source.Dynamic.All += OnEvent;
                 session.EnableProvider(ProviderGuid, TraceEventLevel.Informational, HciRawKeyword);
                 _session = session;
-                _processingTask = Task.Run(() =>
+                _ = Task.Run(() =>
                 {
                     try { session.Source.Process(); }
                     catch (Exception ex) { LogMessage($"ETW 事件处理已停止：{ex.Message}"); }
