@@ -96,7 +96,7 @@ public sealed class G9N9NBleClient : IAsyncDisposable
 
     private async Task WriteCoreAsync(byte[] packet)
     {
-        var writer = new DataWriter();
+        using var writer = new DataWriter();
         writer.WriteBytes(packet);
         IBuffer buffer = writer.DetachBuffer();
         GattCommunicationStatus status = await _transmit!.WriteValueAsync(buffer, GattWriteOption.WriteWithResponse);
@@ -115,10 +115,14 @@ public sealed class G9N9NBleClient : IAsyncDisposable
 
     private async Task EnableNotificationsAsync(GattCharacteristic characteristic, string name)
     {
-        GattClientCharacteristicConfigurationDescriptorValue mode =
-            characteristic.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Notify)
-                ? GattClientCharacteristicConfigurationDescriptorValue.Notify
-                : GattClientCharacteristicConfigurationDescriptorValue.Indicate;
+        GattCharacteristicProperties properties = characteristic.CharacteristicProperties;
+        GattClientCharacteristicConfigurationDescriptorValue mode;
+        if (properties.HasFlag(GattCharacteristicProperties.Notify))
+            mode = GattClientCharacteristicConfigurationDescriptorValue.Notify;
+        else if (properties.HasFlag(GattCharacteristicProperties.Indicate))
+            mode = GattClientCharacteristicConfigurationDescriptorValue.Indicate;
+        else
+            throw new InvalidOperationException($"{name} 特征不支持 Notify 或 Indicate。");
 
         GattCommunicationStatus status = await characteristic.WriteClientCharacteristicConfigurationDescriptorAsync(mode);
         if (status != GattCommunicationStatus.Success)
@@ -146,7 +150,7 @@ public sealed class G9N9NBleClient : IAsyncDisposable
 
     private static byte[] ReadBytes(IBuffer buffer)
     {
-        var reader = DataReader.FromBuffer(buffer);
+        using var reader = DataReader.FromBuffer(buffer);
         byte[] bytes = new byte[reader.UnconsumedBufferLength];
         reader.ReadBytes(bytes);
         return bytes;
