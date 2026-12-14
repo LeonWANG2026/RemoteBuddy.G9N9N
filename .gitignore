@@ -1,0 +1,15 @@
+# Build output
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Local captures and device identifiers
+*.wav
+*.pcap
+*.etl
+*.trace
+local.settings.json
