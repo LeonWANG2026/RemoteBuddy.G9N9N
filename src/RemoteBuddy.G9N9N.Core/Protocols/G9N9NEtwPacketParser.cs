@@ -23,7 +23,7 @@ public static class G9N9NEtwPacketParser
         attributeHandle = 0;
         report = [];
 
-        if (packetKind is not (AclReceived or AclSent) || packet.Length < 8)
+        if (packetKind != AclReceived || packet.Length < 8)
             return false;
 
         ushort header = BinaryPrimitives.ReadUInt16LittleEndian(packet);
