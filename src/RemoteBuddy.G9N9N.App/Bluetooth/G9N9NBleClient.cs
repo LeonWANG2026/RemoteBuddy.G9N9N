@@ -58,34 +58,57 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         LogMessage($"正在连接 {remote.Name}…");
 
-        BluetoothLEDevice device = await BluetoothLEDevice.FromIdAsync(remote.Id)
-            ?? throw new InvalidOperationException("Windows 无法打开该蓝牙设备。请确认遥控器已配对且未被其他主机占用。");
-        _device = device;
-        device.ConnectionStatusChanged += OnConnectionStatusChanged;
+        string stage = "打开 Windows BLE 设备对象";
+        try
+        {
+            LogMessage($"连接诊断：DeviceId={remote.Id}，地址={remote.BluetoothAddress:X12}。");
+            BluetoothLEDevice device = await BluetoothLEDevice.FromIdAsync(remote.Id)
+                ?? throw new InvalidOperationException("Windows 返回空设备对象。请确认遥控器仍处于配对状态。");
+            _device = device;
+            device.ConnectionStatusChanged += OnConnectionStatusChanged;
+            LogMessage($"设备对象已打开：Name={device.Name ?? remote.Name}，ConnectionStatus={device.ConnectionStatus}。");
 
-        GattDeviceServicesResult serviceResult = await device.GetGattServicesForUuidAsync(
-            AtvvProtocol.ServiceUuid, BluetoothCacheMode.Uncached);
-        if (serviceResult.Status != GattCommunicationStatus.Success || serviceResult.Services.Count == 0)
-            throw new InvalidOperationException($"未能访问 ATVV GATT 服务：{serviceResult.Status}。请确认目标设备确实为 G9N9N。");
+            stage = "发现 ATVV GATT 服务";
+            LogMessage($"正在查询 ATVV 服务 UUID：{AtvvProtocol.ServiceUuid}。");
+            GattDeviceServicesResult serviceResult = await device.GetGattServicesForUuidAsync(
+                AtvvProtocol.ServiceUuid, BluetoothCacheMode.Uncached);
+            LogMessage($"ATVV 服务查询结果：Status={serviceResult.Status}，Count={serviceResult.Services.Count}。");
+            if (serviceResult.Status != GattCommunicationStatus.Success || serviceResult.Services.Count == 0)
+                throw new InvalidOperationException($"未能访问 ATVV GATT 服务：{serviceResult.Status}。");
 
-        GattDeviceService service = serviceResult.Services[0];
-        _service = service;
+            GattDeviceService service = serviceResult.Services[0];
+            _service = service;
+            for (int i = 1; i < serviceResult.Services.Count; i++)
+                serviceResult.Services[i].Dispose();
 
-        GattCharacteristic transmit = await GetCharacteristicAsync(service, AtvvProtocol.TransmitUuid);
-        GattCharacteristic audio = await GetCharacteristicAsync(service, AtvvProtocol.AudioUuid);
-        GattCharacteristic control = await GetCharacteristicAsync(service, AtvvProtocol.ControlUuid);
-        _transmit = transmit;
-        _audio = audio;
-        _control = control;
+            stage = "发现 ATVV Transmit 特征";
+            GattCharacteristic transmit = await GetCharacteristicAsync(service, AtvvProtocol.TransmitUuid);
+            stage = "发现 ATVV Audio 特征";
+            GattCharacteristic audio = await GetCharacteristicAsync(service, AtvvProtocol.AudioUuid);
+            stage = "发现 ATVV Control 特征";
+            GattCharacteristic control = await GetCharacteristicAsync(service, AtvvProtocol.ControlUuid);
+            _transmit = transmit;
+            _audio = audio;
+            _control = control;
 
-        control.ValueChanged += OnControlValueChanged;
-        audio.ValueChanged += OnAudioValueChanged;
+            control.ValueChanged += OnControlValueChanged;
+            audio.ValueChanged += OnAudioValueChanged;
 
-        await EnableNotificationsAsync(control, "Control");
-        await EnableNotificationsAsync(audio, "Audio");
+            stage = "订阅 Control 通知";
+            await EnableNotificationsAsync(control, "Control");
+            stage = "订阅 Audio 通知";
+            await EnableNotificationsAsync(audio, "Audio");
 
-        LogMessage($"已连接 ATVV：{device.Name ?? remote.Name}，蓝牙地址 {remote.BluetoothAddress:X12}。");
-        await WriteAsync(AtvvProtocol.BuildGetCapabilities(), cancellationToken);
+            LogMessage($"已连接 ATVV：{device.Name ?? remote.Name}，蓝牙地址 {remote.BluetoothAddress:X12}，ConnectionStatus={device.ConnectionStatus}。");
+            stage = "发送 ATVV 能力查询";
+            await WriteAsync(AtvvProtocol.BuildGetCapabilities(), cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogMessage($"BLE 连接阶段失败：{stage}；异常类型={ex.GetType().FullName}；HRESULT=0x{ex.HResult:X8}；详情={ex}");
+            throw new InvalidOperationException(
+                $"BLE 连接阶段失败：{stage}；异常类型={ex.GetType().Name}；HRESULT=0x{ex.HResult:X8}；{ex.Message}", ex);
+        }
     }
 
     public Task WriteAsync(byte[] packet, CancellationToken cancellationToken = default)
