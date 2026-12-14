@@ -131,9 +131,19 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         using var writer = new DataWriter();
         writer.WriteBytes(packet);
         IBuffer buffer = writer.DetachBuffer();
-        GattCommunicationStatus status = await characteristic.WriteValueAsync(buffer, GattWriteOption.WriteWithResponse);
+        GattCharacteristicProperties properties = characteristic.CharacteristicProperties;
+        GattWriteOption option;
+        if (properties.HasFlag(GattCharacteristicProperties.Write))
+            option = GattWriteOption.WriteWithResponse;
+        else if (properties.HasFlag(GattCharacteristicProperties.WriteWithoutResponse))
+            option = GattWriteOption.WriteWithoutResponse;
+        else
+            throw new InvalidOperationException($"ATVV Transmit 特征不支持写入：Properties={properties}。");
+
+        LogMessage($"ATVV 写入诊断：Properties={properties}；WriteOption={option}；Length={packet.Length}。");
+        GattCommunicationStatus status = await characteristic.WriteValueAsync(buffer, option);
         if (status != GattCommunicationStatus.Success)
-            throw new InvalidOperationException($"ATVV 写入失败：{status}。");
+            throw new InvalidOperationException($"ATVV 写入失败：Status={status}；WriteOption={option}。");
         LogMessage($"TX {Convert.ToHexString(packet)}");
     }
 
@@ -183,9 +193,13 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         }
 
         LogMessage($"正在启用 {name} 通知：Mode={mode}；Properties={properties}。");
-        GattCommunicationStatus status = await characteristic.WriteClientCharacteristicConfigurationDescriptorAsync(mode);
-        if (status != GattCommunicationStatus.Success)
-            throw new InvalidOperationException($"无法订阅 {name} 通知：{status}");
+        GattWriteResult writeResult = await characteristic.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(mode);
+        string protocolError = writeResult.ProtocolError is byte error
+            ? $"0x{error:X2}"
+            : "(无)";
+        LogMessage($"{name} CCCD 写入结果：Status={writeResult.Status}；ProtocolError={protocolError}。");
+        if (writeResult.Status != GattCommunicationStatus.Success)
+            throw new InvalidOperationException($"无法订阅 {name} 通知：Status={writeResult.Status}；ProtocolError={protocolError}。");
         LogMessage($"{name} 通知已启用（{mode}）。");
     }
 
