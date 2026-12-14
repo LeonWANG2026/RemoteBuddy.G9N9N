@@ -85,9 +85,9 @@ public sealed class BthPortEtwMonitor : IDisposable
                         CandidateButton?.Invoke(this, new G9N9NButtonEdge(previous, false, attribute, connection));
                     _heldButtons[connection] = button;
                 }
-                else if (_heldButtons.Remove(connection, out string? previous))
+                else if (_heldButtons.Remove(connection, out string? released))
                 {
-                    button = previous;
+                    button = released;
                 }
             }
 
