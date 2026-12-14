@@ -222,6 +222,18 @@ public sealed class G9N9NBleClient : IAsyncDisposable
                         GattClientCharacteristicConfigurationDescriptorValue.Notify);
                 status = writeResult.Status;
                 LogMessage($"{name} CCCD 写入结果：Status={status}；ProtocolError={(writeResult.ProtocolError.HasValue ? $"0x{writeResult.ProtocolError.Value:X2}" : "(none)")}；Attempt={attempt + 1}。");
+
+                // If WinRT reports ATT 0x03, inspect and write the CCCD
+                // descriptor directly once. This is diagnostic only: a
+                // successful direct write is required before notifications
+                // are considered enabled; failures remain fatal.
+                if (status == GattCommunicationStatus.ProtocolError &&
+                    writeResult.ProtocolError is byte protocolError &&
+                    protocolError == 0x03)
+                {
+                    LogMessage($"{name} 收到 ATT 0x03（Write Not Permitted）；改用 UUID 0x2902 描述符 API 做一次交叉验证。");
+                    status = await TryWriteCccdDescriptorDirectlyAsync(characteristic, name, cancellationToken);
+                }
             }
             catch (System.Runtime.InteropServices.COMException ex)
                 when (unchecked((uint)ex.HResult) == 0x80650003)
