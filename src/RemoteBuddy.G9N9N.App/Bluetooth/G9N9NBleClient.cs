@@ -91,6 +91,10 @@ public sealed class G9N9NBleClient : IAsyncDisposable
             _audio = audio;
             _control = control;
 
+            LogCharacteristic("Transmit", transmit);
+            LogCharacteristic("Audio", audio);
+            LogCharacteristic("Control", control);
+
             control.ValueChanged += OnControlValueChanged;
             audio.ValueChanged += OnAudioValueChanged;
 
@@ -141,6 +145,11 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         return result.Characteristics[0];
     }
 
+    private void LogCharacteristic(string name, GattCharacteristic characteristic)
+    {
+        LogMessage($"{name} 特征诊断：UUID={characteristic.Uuid}；Properties={characteristic.CharacteristicProperties} (0x{(int)characteristic.CharacteristicProperties:X})。");
+    }
+
     private async Task EnableNotificationsAsync(GattCharacteristic characteristic, string name)
     {
         GattCharacteristicProperties properties = characteristic.CharacteristicProperties;
@@ -150,8 +159,30 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         else if (properties.HasFlag(GattCharacteristicProperties.Indicate))
             mode = GattClientCharacteristicConfigurationDescriptorValue.Indicate;
         else
-            throw new InvalidOperationException($"{name} 特征不支持 Notify 或 Indicate。");
+            throw new InvalidOperationException($"{name} 特征不支持 Notify 或 Indicate。Properties={properties}。");
 
+        Guid cccdUuid = new("00002902-0000-1000-8000-00805F9B34FB");
+        try
+        {
+            GattDescriptorsResult descriptorResult = await characteristic.GetDescriptorsAsync(BluetoothCacheMode.Uncached);
+            string descriptorList = descriptorResult.Descriptors.Count == 0
+                ? "(无描述符)"
+                : string.Join(", ", descriptorResult.Descriptors.Select(d => d.Uuid.ToString()));
+            bool hasCccd = descriptorResult.Descriptors.Any(d => d.Uuid == cccdUuid);
+            LogMessage($"{name} 描述符诊断：Status={descriptorResult.Status}；Count={descriptorResult.Descriptors.Count}；CCCD(0x2902)={hasCccd}；列表={descriptorList}。");
+            if (descriptorResult.Status == GattCommunicationStatus.Success && !hasCccd)
+                throw new InvalidOperationException($"{name} 声明支持 {mode}，但服务端未暴露 CCCD 描述符（0x2902）。");
+        }
+        catch (InvalidOperationException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LogMessage($"{name} 描述符枚举异常：{ex.GetType().Name}；HRESULT=0x{ex.HResult:X8}；{ex.Message}。继续尝试订阅。");
+        }
+
+        LogMessage($"正在启用 {name} 通知：Mode={mode}；Properties={properties}。");
         GattCommunicationStatus status = await characteristic.WriteClientCharacteristicConfigurationDescriptorAsync(mode);
         if (status != GattCommunicationStatus.Success)
             throw new InvalidOperationException($"无法订阅 {name} 通知：{status}");
