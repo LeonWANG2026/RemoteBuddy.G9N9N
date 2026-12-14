@@ -241,6 +241,11 @@ public partial class MainWindow : Window
         }
         if (_voice.State is VoiceSessionState.Opening or VoiceSessionState.Streaming)
             return;
+        if (_voice.Capabilities is null)
+        {
+            AppendLog("ATVV 能力协商尚未完成或设备能力不受支持，暂不能启动语音。请重新连接遥控器。");
+            return;
+        }
 
         try
         {
