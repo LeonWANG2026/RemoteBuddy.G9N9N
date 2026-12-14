@@ -348,6 +348,10 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         BluetoothLEDevice device = _device
             ?? throw new InvalidOperationException("G9N9N BLE device is not connected.");
 
+        // Allow the newly started ETW session time to attach to BthPort's
+        // driver buffers before issuing the marker request.
+        LogMessage("等待 BthPort ETW 会话就绪（150 ms）…");
+        await Task.Delay(150, cancellationToken);
         LogMessage($"正在发送一次性 GATT 绑定探测：{marker}。");
         GattDeviceServicesResult result = await device.GetGattServicesForUuidAsync(
             marker, BluetoothCacheMode.Uncached);
