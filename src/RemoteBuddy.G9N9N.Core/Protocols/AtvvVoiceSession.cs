@@ -12,7 +12,8 @@ public enum VoiceSessionState
 /// <summary>Small deterministic ATVV session state machine; transport and packet framing remain separate.</summary>
 public sealed class AtvvVoiceSession
 {
-    public VoiceSessionState State { get; private set; } = VoiceSessionState.Idle;
+    private int _state;
+    public VoiceSessionState State => (VoiceSessionState)Volatile.Read(ref _state);
     public AtvvCapabilities? Capabilities { get; private set; }
     public byte? SessionId { get; private set; }
     public event EventHandler<VoiceSessionState>? StateChanged;
@@ -112,7 +113,7 @@ public sealed class AtvvVoiceSession
 
     private void SetState(VoiceSessionState next)
     {
-        State = next;
+        Volatile.Write(ref _state, (int)next);
         StateChanged?.Invoke(this, next);
     }
 }
