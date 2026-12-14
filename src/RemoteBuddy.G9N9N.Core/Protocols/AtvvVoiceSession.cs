@@ -74,10 +74,11 @@ public sealed class AtvvVoiceSession
         if (packet[0] == AtvvProtocol.CapabilitiesResponse)
         {
             var capabilities = AtvvProtocol.ParseCapabilities(packet);
-            Capabilities = capabilities;
+            bool accepted = AtvvProtocol.AcceptsCapabilities(capabilities);
+            Capabilities = accepted ? capabilities : null;
             Diagnostic?.Invoke(this, capabilities is null
                 ? "Capabilities response could not be parsed; preserve packet for protocol review."
-                : AtvvProtocol.AcceptsCapabilities(capabilities)
+                : accepted
                     ? $"Capabilities accepted: version={capabilities.Version:X4}, codecs={capabilities.Codecs:X2}, sampleRate={capabilities.SampleRate}, frame={capabilities.FrameSize}."
                     : $"Capabilities are outside the supported ATVV profile: version={capabilities.Version:X4}, codecs={capabilities.Codecs:X2}.");
             return true;
