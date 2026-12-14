@@ -391,7 +391,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (_voice.State == VoiceSessionState.Streaming)
+            if (_voice.State == VoiceSessionState.Streaming && _voice.SessionId.HasValue)
                 await _ble.WriteAsync(_voice.BuildKeepAliveCommand());
         }
         catch (Exception ex)
