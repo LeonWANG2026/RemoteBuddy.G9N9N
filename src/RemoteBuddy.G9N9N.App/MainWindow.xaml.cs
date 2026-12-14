@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Threading;
 using RemoteBuddy.G9N9N.App.Bluetooth;
+using RemoteBuddy.G9N9N.App.Input;
 using RemoteBuddy.G9N9N.Core.Audio;
 using RemoteBuddy.G9N9N.Core.Protocols;
 
@@ -9,6 +10,7 @@ namespace RemoteBuddy.G9N9N.App;
 public partial class MainWindow : Window
 {
     private readonly G9N9NBleClient _ble = new();
+    private readonly BthPortEtwMonitor _etw = new();
     private readonly AtvvVoiceSession _voice = new();
     private readonly DispatcherTimer _keepAliveTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly object _audioLock = new();
@@ -20,6 +22,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _ble.Log += (_, message) => UiLog(message);
+        _etw.Log += (_, message) => UiLog(message);
+        _etw.CandidateButton += (_, edge) =>
+            UiLog($"按键候选：{edge.ButtonName} {(edge.IsDown ? "Down" : "Up")}，ACL=0x{edge.ConnectionHandle:X4}，Attribute=0x{edge.AttributeHandle:X4}。当前仅诊断，不执行系统动作。");
         _ble.ControlPacketReceived += OnControlPacketReceived;
         _ble.AudioPacketReceived += OnAudioPacketReceived;
         _voice.Diagnostic += (_, message) => UiLog(message);
@@ -77,6 +82,24 @@ public partial class MainWindow : Window
             await _ble.DisconnectAsync();
         }
         finally { SetBusy(false); }
+    }
+
+    private void EtwStartButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _etw.Start();
+            EtwStartButton.IsEnabled = false;
+            EtwStopButton.IsEnabled = true;
+        }
+        catch (Exception ex) { AppendLog($"按键监控启动失败：{ex.Message}"); }
+    }
+
+    private void EtwStopButton_Click(object sender, RoutedEventArgs e)
+    {
+        _etw.Stop();
+        EtwStartButton.IsEnabled = true;
+        EtwStopButton.IsEnabled = false;
     }
 
     private async void DisconnectButton_Click(object sender, RoutedEventArgs e)
@@ -258,6 +281,7 @@ public partial class MainWindow : Window
     {
         _keepAliveTimer.Stop();
         StopRecording();
+        _etw.Dispose();
         await _ble.DisposeAsync();
         base.OnClosed(e);
     }
