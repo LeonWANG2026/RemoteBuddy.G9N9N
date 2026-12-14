@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>RemoteBuddy.G9N9N.Core</RootNamespace>
+    <AssemblyName>RemoteBuddy.G9N9N.Core</AssemblyName>
+  </PropertyGroup>
+</Project>
