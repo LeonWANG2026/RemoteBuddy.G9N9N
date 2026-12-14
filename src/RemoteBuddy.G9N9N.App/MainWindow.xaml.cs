@@ -13,6 +13,9 @@ public partial class MainWindow : Window
     private readonly BthPortEtwMonitor _etw = new();
     private readonly AtvvVoiceSession _voice = new();
     private readonly DispatcherTimer _keepAliveTimer = new() { Interval = TimeSpan.FromSeconds(8) };
+    private readonly DispatcherTimer _micOpenFallbackTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private DateTimeOffset? _voiceKeyDownAt;
+    private bool _handsFreeMode;
     private readonly object _audioLock = new();
     private readonly WindowsKeyActionExecutor _keyExecutor = new();
     private readonly DispatcherTimer _repeatTimer = new() { Interval = TimeSpan.FromMilliseconds(700) };
@@ -44,10 +47,29 @@ public partial class MainWindow : Window
         {
             VoiceStatus.Text = $"语音：{state}";
             VoiceStopButton.IsEnabled = state == VoiceSessionState.Streaming;
-            if (state == VoiceSessionState.Streaming) StartRecordingIfReady();
-            if (state is VoiceSessionState.Idle or VoiceSessionState.Faulted) StopRecording();
+            if (state == VoiceSessionState.Streaming)
+            {
+                _micOpenFallbackTimer.Stop();
+                StartRecordingIfReady();
+            }
+            if (state is VoiceSessionState.Idle or VoiceSessionState.Faulted)
+            {
+                _micOpenFallbackTimer.Stop();
+                StopRecording();
+            }
         });
         _keepAliveTimer.Tick += async (_, _) => await SendKeepAliveAsync();
+        _micOpenFallbackTimer.Tick += async (_, _) =>
+        {
+            _micOpenFallbackTimer.Stop();
+            if (_voice.State != VoiceSessionState.Opening) return;
+            try
+            {
+                AppendLog("Playback 模式未收到 AudioStart，尝试 G9N9N Capture 模式 MIC_OPEN。");
+                await _ble.WriteAsync(_voice.BuildOpenCommand(0x01));
+            }
+            catch (Exception ex) { _voice.MarkTransportFailure($"Capture 模式 MIC_OPEN 失败：{ex.Message}"); }
+        };
 
         AppendLog("程序启动。目标设备：G9N9N（VID 18D1 / PID 9450）。");
         AppendLog("BLE 扫描、ATVV GATT 连接与语音会话状态机已接入。");
@@ -161,11 +183,16 @@ public partial class MainWindow : Window
             AppendLog("请先连接 G9N9N。");
             return;
         }
+        if (_voice.State is VoiceSessionState.Opening or VoiceSessionState.Streaming)
+            return;
+
         try
         {
             _voice.MarkOpenRequested();
             await _ble.WriteAsync(_voice.BuildOpenCommand());
-            AppendLog("MIC_OPEN 已发送，等待 AudioStart 确认。");
+            _micOpenFallbackTimer.Stop();
+            _micOpenFallbackTimer.Start();
+            AppendLog("Playback 模式 MIC_OPEN 已发送，等待 AudioStart 确认。");
         }
         catch (Exception ex)
         {
@@ -212,7 +239,53 @@ public partial class MainWindow : Window
 
             _voice.HandleControl(packet);
             if (packet.Length > 0 && packet[0] == AtvvProtocol.StartSearch)
-                await OpenVoiceSessionAsync();
+            {
+                if (!_voiceKeyDownAt.HasValue)
+                {
+                    _voiceKeyDownAt = DateTimeOffset.UtcNow;
+                    if (_voice.State is VoiceSessionState.Idle or VoiceSessionState.Faulted)
+                    {
+                        _handsFreeMode = false;
+                        await OpenVoiceSessionAsync();
+                    }
+                    else if (_voice.State == VoiceSessionState.Streaming)
+                    {
+                        AppendLog("检测到语音键按下（当前语音会话已开启）。");
+                    }
+                }
+            }
+
+            if (packet.Length > 0 && packet[0] == AtvvProtocol.AudioStop)
+            {
+                bool wasStreaming = _voice.State == VoiceSessionState.Streaming;
+                bool keyPressObserved = _voiceKeyDownAt.HasValue;
+                TimeSpan holdDuration = keyPressObserved
+                    ? DateTimeOffset.UtcNow - _voiceKeyDownAt!.Value
+                    : TimeSpan.Zero;
+                bool shouldToggleHandsFree = wasStreaming && keyPressObserved && holdDuration < TimeSpan.FromMilliseconds(700);
+
+                _voice.HandleControl(packet);
+                _voiceKeyDownAt = null;
+
+                if (shouldToggleHandsFree && !_handsFreeMode)
+                {
+                    _handsFreeMode = true;
+                    AppendLog("语音键短按：切换到免提模式。");
+                    await OpenVoiceSessionAsync();
+                }
+                else
+                {
+                    if (_handsFreeMode && shouldToggleHandsFree)
+                        AppendLog("语音键短按：退出免提模式。");
+                    else if (wasStreaming && keyPressObserved)
+                        AppendLog("语音键长按：结束语音会话。");
+                    _handsFreeMode = false;
+                }
+            }
+            else
+            {
+                _voice.HandleControl(packet);
+            }
 
             if (_voice.State == VoiceSessionState.Streaming)
                 _keepAliveTimer.Start();
@@ -319,6 +392,7 @@ public partial class MainWindow : Window
     protected override async void OnClosed(EventArgs e)
     {
         _keepAliveTimer.Stop();
+        _micOpenFallbackTimer.Stop();
         _repeatTimer.Stop();
         StopRecording();
         _etw.Dispose();
