@@ -1,0 +1,109 @@
+namespace RemoteBuddy.G9N9N.Core.Protocols;
+
+public enum VoiceSessionState
+{
+    Idle,
+    Opening,
+    Streaming,
+    Stopping,
+    Faulted
+}
+
+/// <summary>Small deterministic ATVV session state machine; transport and packet framing remain separate.</summary>
+public sealed class AtvvVoiceSession
+{
+    public VoiceSessionState State { get; private set; } = VoiceSessionState.Idle;
+    public byte? SessionId { get; private set; }
+    public event EventHandler<VoiceSessionState>? StateChanged;
+    public event EventHandler<byte[]>? AudioPacketReceived;
+    public event EventHandler<string>? Diagnostic;
+
+    public void BeginOpen()
+    {
+        if (State is VoiceSessionState.Opening or VoiceSessionState.Streaming)
+            throw new InvalidOperationException("A voice session is already active.");
+        SessionId = null;
+        SetState(VoiceSessionState.Opening);
+    }
+
+    public bool HandleControl(ReadOnlySpan<byte> packet)
+    {
+        if (packet.IsEmpty) return false;
+
+        if (AtvvProtocol.TryParseAudioStart(packet, out _, out _, out byte sessionId))
+        {
+            SessionId = packet.Length >= 4 ? sessionId : null;
+            SetState(VoiceSessionState.Streaming);
+            Diagnostic?.Invoke(this, SessionId.HasValue
+                ? $"AudioStart accepted; session={SessionId.Value:X2}."
+                : "Legacy AudioStart accepted without explicit session ID.");
+            return true;
+        }
+
+        if (packet[0] == AtvvProtocol.AudioStop)
+        {
+            SessionId = null;
+            SetState(VoiceSessionState.Idle);
+            Diagnostic?.Invoke(this, "AudioStop received.");
+            return true;
+        }
+
+        if (packet[0] == AtvvProtocol.StartSearch)
+        {
+            Diagnostic?.Invoke(this, "StartSearch received from remote. Host MIC_OPEN is required.");
+            return true;
+        }
+
+        if (packet[0] == AtvvProtocol.CapabilitiesResponse)
+        {
+            var capabilities = AtvvProtocol.ParseCapabilities(packet);
+            Diagnostic?.Invoke(this, capabilities is null
+                ? "Capabilities response could not be parsed; preserve packet for protocol review."
+                : $"Capabilities: version={capabilities.Version:X4}, codecs={capabilities.Codecs:X2}, sampleRate={capabilities.SampleRate}.");
+            return true;
+        }
+
+        return false;
+    }
+
+    public void HandleAudio(ReadOnlySpan<byte> packet)
+    {
+        if (State != VoiceSessionState.Streaming)
+        {
+            Diagnostic?.Invoke(this, "Audio notification ignored because no active AudioStart session exists.");
+            return;
+        }
+        AudioPacketReceived?.Invoke(this, packet.ToArray());
+    }
+
+    public byte[] BuildOpenCommand(byte mode = 0x00) => AtvvProtocol.BuildMicrophoneOpen(mode);
+
+    public byte[] BuildCloseCommand()
+    {
+        if (SessionId is not byte id)
+            throw new InvalidOperationException("This firmware did not provide a session ID; close command is not sent blindly.");
+        SetState(VoiceSessionState.Stopping);
+        return AtvvProtocol.BuildMicrophoneClose(id);
+    }
+
+    public byte[] BuildKeepAliveCommand()
+    {
+        if (SessionId is not byte id)
+            throw new InvalidOperationException("No active session ID.");
+        return AtvvProtocol.BuildMicrophoneExtend(id);
+    }
+
+    public void MarkOpenRequested() => BeginOpen();
+
+    public void MarkTransportFailure(string reason)
+    {
+        Diagnostic?.Invoke(this, reason);
+        SetState(VoiceSessionState.Faulted);
+    }
+
+    private void SetState(VoiceSessionState next)
+    {
+        State = next;
+        StateChanged?.Invoke(this, next);
+    }
+}
