@@ -139,7 +139,11 @@ public partial class MainWindow : Window
             if (devices.Count == 0)
                 AppendLog("未发现匹配设备。请先在 Windows 设置中配对遥控器，再重新扫描。");
         }
-        catch (Exception ex) { AppendLog($"扫描失败：{ex.Message}"); }
+        catch (Exception ex)
+        {
+            AppendLog($"扫描失败：类型={ex.GetType().FullName}；HRESULT=0x{ex.HResult:X8}；消息={ex.Message}");
+            AppendLog($"扫描异常详情：{ex}");
+        }
         finally { SetBusy(false); }
     }
 
@@ -161,7 +165,10 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            AppendLog($"连接失败：{ex.Message}");
+            AppendLog($"连接失败：类型={ex.GetType().FullName}；HRESULT=0x{ex.HResult:X8}；消息={ex.Message}");
+            AppendLog($"异常详情：{ex}");
+            if (ex.InnerException is not null)
+                AppendLog($"内部异常：{ex.InnerException.GetType().FullName}；HRESULT=0x{ex.InnerException.HResult:X8}；{ex.InnerException}");
             ConnectionStatus.Text = "连接失败";
             await _ble.DisconnectAsync();
         }
