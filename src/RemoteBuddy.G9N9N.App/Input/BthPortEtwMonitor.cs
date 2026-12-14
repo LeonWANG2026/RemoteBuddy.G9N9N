@@ -52,13 +52,14 @@ public sealed class BthPortEtwMonitor : IDisposable
             TraceEventSession? created = null;
             try
             {
-                created = new TraceEventSession(_sessionName) { StopOnDispose = true };
-                created.Source.Dynamic.All += OnEvent;
-                created.EnableProvider(ProviderGuid, TraceEventLevel.Informational, HciRawKeyword);
-                _session = created;
+                var session = new TraceEventSession(_sessionName) { StopOnDispose = true };
+                created = session;
+                session.Source.Dynamic.All += OnEvent;
+                session.EnableProvider(ProviderGuid, TraceEventLevel.Informational, HciRawKeyword);
+                _session = session;
                 _ = Task.Run(() =>
                 {
-                    try { created.Source.Process(); }
+                    try { session.Source.Process(); }
                     catch (Exception ex) { LogMessage($"ETW 事件处理已停止：{ex.Message}"); }
                 });
 
@@ -136,9 +137,9 @@ public sealed class BthPortEtwMonitor : IDisposable
                     _heldButtons[connection] = button;
                     current = new G9N9NButtonEdge(button, true, attribute, connection);
                 }
-                else if (_heldButtons.Remove(connection, out string? previous))
+                else if (_heldButtons.Remove(connection, out string? released))
                 {
-                    current = new G9N9NButtonEdge(previous, false, attribute, connection);
+                    current = new G9N9NButtonEdge(released, false, attribute, connection);
                 }
             }
 
