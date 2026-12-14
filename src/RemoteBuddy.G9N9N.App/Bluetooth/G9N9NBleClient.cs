@@ -98,10 +98,12 @@ public sealed class G9N9NBleClient : IAsyncDisposable
             control.ValueChanged += OnControlValueChanged;
             audio.ValueChanged += OnAudioValueChanged;
 
-            stage = "订阅 Control 通知";
-            await EnableNotificationsAsync(control, "Control");
+            // Match the validated Windows implementation: subscribe Audio first,
+            // then Control. This also isolates which CCCD the firmware rejects.
             stage = "订阅 Audio 通知";
             await EnableNotificationsAsync(audio, "Audio");
+            stage = "订阅 Control 通知";
+            await EnableNotificationsAsync(control, "Control");
 
             LogMessage($"已连接 ATVV：{device.Name ?? remote.Name}，蓝牙地址 {remote.BluetoothAddress:X12}，ConnectionStatus={device.ConnectionStatus}。");
             stage = "发送 ATVV 能力查询";
