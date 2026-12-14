@@ -277,13 +277,17 @@ public partial class MainWindow : Window
             if (packet.Length > 0 && packet[0] == AtvvProtocol.CapabilitiesResponse)
             {
                 var capabilities = AtvvProtocol.ParseCapabilities(packet);
-                if (capabilities is not null)
+                if (AtvvProtocol.AcceptsCapabilities(capabilities))
                 {
-                    _audioDecoder = new AtvvAudioStreamDecoder(capabilities);
+                    _audioDecoder = new AtvvAudioStreamDecoder(capabilities!);
                     _audioDecoder.Diagnostic += (_, message) => UiLog(message);
                     _audioDecoder.PcmDecoded += OnPcmDecoded;
-                    AppendLog($"音频参数：codec=0x{capabilities.SelectedCodec:X2}, rate={capabilities.SampleRate}Hz, frame={_audioDecoder.FrameSize} bytes。");
+                    AppendLog($"音频参数：codec=0x{capabilities!.SelectedCodec:X2}, rate={capabilities.SampleRate}Hz, frame={_audioDecoder.FrameSize} bytes。");
                     StartRecordingIfReady();
+                }
+                else
+                {
+                    AppendLog("设备能力响应无效或 codec 不受支持；音频解码已禁用。");
                 }
             }
 
