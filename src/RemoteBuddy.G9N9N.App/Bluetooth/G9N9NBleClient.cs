@@ -16,6 +16,16 @@ public sealed class G9N9NBleClient : IAsyncDisposable
     private GattCharacteristic? _transmit;
     private GattCharacteristic? _audio;
     private GattCharacteristic? _control;
+    private bool _audioNotificationsEnabled;
+    private bool _controlNotificationsEnabled;
+
+    private static readonly Guid DeviceInformationServiceUuid = new("0000180A-0000-1000-8000-00805F9B34FB");
+    private static readonly Guid ModelNumberUuid = new("00002A24-0000-1000-8000-00805F9B34FB");
+    private static readonly Guid FirmwareRevisionUuid = new("00002A26-0000-1000-8000-00805F9B34FB");
+    private static readonly Guid HardwareRevisionUuid = new("00002A27-0000-1000-8000-00805F9B34FB");
+    private static readonly Guid SoftwareRevisionUuid = new("00002A28-0000-1000-8000-00805F9B34FB");
+    private static readonly Guid ManufacturerNameUuid = new("00002A29-0000-1000-8000-00805F9B34FB");
+    private static readonly Guid PnpIdUuid = new("00002A50-0000-1000-8000-00805F9B34FB");
 
     public event EventHandler<string>? Log;
     public event EventHandler<byte[]>? ControlPacketReceived;
@@ -62,17 +72,28 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         try
         {
             LogMessage($"连接诊断：DeviceId={remote.Id}，地址={remote.BluetoothAddress:X12}。");
-            BluetoothLEDevice device = await BluetoothLEDevice.FromIdAsync(remote.Id)
-                ?? throw new InvalidOperationException("Windows 返回空设备对象。请确认遥控器仍处于配对状态。");
+            // Acquire by the paired peripheral's Bluetooth address, matching the
+            // reference Windows transport rather than reopening the enumerated DeviceId.
+            BluetoothLEDevice device = await BluetoothLEDevice.FromBluetoothAddressAsync(remote.BluetoothAddress)
+                ?? throw new InvalidOperationException("Windows 未能按蓝牙地址打开设备对象。请确认遥控器仍处于配对状态。");
             _device = device;
             device.ConnectionStatusChanged += OnConnectionStatusChanged;
             LogMessage($"设备对象已打开：Name={device.Name ?? remote.Name}，ConnectionStatus={device.ConnectionStatus}。");
 
             stage = "发现 ATVV GATT 服务";
             LogMessage($"正在查询 ATVV 服务 UUID：{AtvvProtocol.ServiceUuid}。");
-            GattDeviceServicesResult serviceResult = await device.GetGattServicesForUuidAsync(
-                AtvvProtocol.ServiceUuid, BluetoothCacheMode.Uncached);
-            LogMessage($"ATVV 服务查询结果：Status={serviceResult.Status}，Count={serviceResult.Services.Count}。");
+            // Follow the reference client: use the Windows GATT cache first and
+            // retry uncached only when discovery itself fails.
+            GattDeviceServicesResult serviceResult =
+                await device.GetGattServicesForUuidAsync(AtvvProtocol.ServiceUuid);
+            LogMessage($"ATVV 服务缓存查询：Status={serviceResult.Status}；Count={serviceResult.Services.Count}。");
+            if (serviceResult.Status != GattCommunicationStatus.Success || serviceResult.Services.Count == 0)
+            {
+                foreach (GattDeviceService stale in serviceResult.Services) stale.Dispose();
+                serviceResult = await device.GetGattServicesForUuidAsync(
+                    AtvvProtocol.ServiceUuid, BluetoothCacheMode.Uncached);
+                LogMessage($"ATVV 服务未缓存查询：Status={serviceResult.Status}；Count={serviceResult.Services.Count}。");
+            }
             if (serviceResult.Status != GattCommunicationStatus.Success || serviceResult.Services.Count == 0)
                 throw new InvalidOperationException($"未能访问 ATVV GATT 服务：{serviceResult.Status}。");
 
@@ -84,9 +105,13 @@ public sealed class G9N9NBleClient : IAsyncDisposable
             stage = "枚举 ATVV 全部特征";
             // Match the reference Windows implementation: enumerate the service's
             // characteristic collection once, then select the three ATVV UUIDs.
-            GattCharacteristicsResult characteristicsResult =
-                await service.GetCharacteristicsAsync(BluetoothCacheMode.Uncached);
-            LogMessage($"ATVV 特征枚举结果：Status={characteristicsResult.Status}；Count={characteristicsResult.Characteristics.Count}。");
+            GattCharacteristicsResult characteristicsResult = await service.GetCharacteristicsAsync();
+            LogMessage($"ATVV 特征缓存枚举：Status={characteristicsResult.Status}；Count={characteristicsResult.Characteristics.Count}。");
+            if (characteristicsResult.Status != GattCommunicationStatus.Success)
+            {
+                characteristicsResult = await service.GetCharacteristicsAsync(BluetoothCacheMode.Uncached);
+                LogMessage($"ATVV 特征未缓存枚举：Status={characteristicsResult.Status}；Count={characteristicsResult.Characteristics.Count}。");
+            }
             if (characteristicsResult.Status != GattCommunicationStatus.Success)
                 throw new InvalidOperationException($"枚举 ATVV 特征失败：{characteristicsResult.Status}。");
 
@@ -111,12 +136,14 @@ public sealed class G9N9NBleClient : IAsyncDisposable
             control.ValueChanged += OnControlValueChanged;
             audio.ValueChanged += OnAudioValueChanged;
 
+            await LogDeviceInformationAsync(device);
+
             // Match the validated Windows implementation: subscribe Audio first,
             // then Control. This also isolates which CCCD the firmware rejects.
             stage = "订阅 Audio 通知";
-            await EnableNotificationsAsync(audio, "Audio");
+            await EnableNotificationsAsync(audio, "Audio", cancellationToken);
             stage = "订阅 Control 通知";
-            await EnableNotificationsAsync(control, "Control");
+            await EnableNotificationsAsync(control, "Control", cancellationToken);
 
             LogMessage($"已连接 ATVV：{device.Name ?? remote.Name}，蓝牙地址 {remote.BluetoothAddress:X12}，ConnectionStatus={device.ConnectionStatus}。");
             stage = "发送 ATVV 能力查询";
@@ -167,31 +194,121 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         LogMessage($"{name} 特征诊断：UUID={characteristic.Uuid}；Properties={characteristic.CharacteristicProperties} (0x{(int)characteristic.CharacteristicProperties:X})。");
     }
 
-    private async Task EnableNotificationsAsync(GattCharacteristic characteristic, string name)
+    private async Task EnableNotificationsAsync(
+        GattCharacteristic characteristic,
+        string name,
+        CancellationToken cancellationToken)
     {
         GattCharacteristicProperties properties = characteristic.CharacteristicProperties;
         if (!properties.HasFlag(GattCharacteristicProperties.Notify))
             throw new InvalidOperationException($"{name} 特征不支持 Notify。Properties={properties}。");
 
         LogMessage($"正在启用 {name} 通知：Mode=Notify；Properties={properties}。");
-        // Use the same WinRT API as the independently validated Windows client.
-        // This intentionally removes the extra descriptor-enumeration round trip
-        // and the newer result wrapper from this compatibility test.
-        try
+        // Match the upstream retry policy: retry only transient Unreachable
+        // results. ProtocolError (including ATT 0x03 Write Not Permitted) is
+        // deterministic and must not be retried or hidden.
+        int[] retryDelaysMs = [250, 400];
+        for (int attempt = 0; ; attempt++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             GattCommunicationStatus status =
                 await characteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
                     GattClientCharacteristicConfigurationDescriptorValue.Notify);
-            LogMessage($"{name} CCCD 写入结果：Status={status}。");
-            if (status != GattCommunicationStatus.Success)
-                throw new InvalidOperationException($"无法订阅 {name} 通知：Status={status}。");
-            LogMessage($"{name} 通知已启用（Notify）。");
+            LogMessage($"{name} CCCD 写入结果：Status={status}；Attempt={attempt + 1}。");
+
+            if (status == GattCommunicationStatus.Success)
+            {
+                if (name == "Audio") _audioNotificationsEnabled = true;
+                if (name == "Control") _controlNotificationsEnabled = true;
+                LogMessage($"{name} 通知已启用（Notify）。");
+                return;
+            }
+
+            if (status != GattCommunicationStatus.Unreachable || attempt >= retryDelaysMs.Length)
+                throw new InvalidOperationException($"无法订阅 {name} 通知：Status={status}；尝试次数={attempt + 1}。");
+
+            int delay = retryDelaysMs[attempt];
+            LogMessage($"{name} CCCD 暂时不可达，{delay} ms 后重试（第 {attempt + 1} 次重试）。");
+            await Task.Delay(delay, cancellationToken);
+        }
+    }
+
+    private async Task LogDeviceInformationAsync(BluetoothLEDevice device)
+    {
+        GattDeviceService? infoService = null;
+        try
+        {
+            GattDeviceServicesResult result =
+                await device.GetGattServicesForUuidAsync(DeviceInformationServiceUuid);
+            if (result.Status != GattCommunicationStatus.Success || result.Services.Count == 0)
+            {
+                foreach (GattDeviceService stale in result.Services) stale.Dispose();
+                result = await device.GetGattServicesForUuidAsync(
+                    DeviceInformationServiceUuid, BluetoothCacheMode.Uncached);
+            }
+
+            if (result.Status != GattCommunicationStatus.Success || result.Services.Count == 0)
+            {
+                LogMessage($"Device Information 服务不可用：Status={result.Status}。");
+                return;
+            }
+
+            infoService = result.Services[0];
+            for (int i = 1; i < result.Services.Count; i++) result.Services[i].Dispose();
+
+            string? manufacturer = await ReadDeviceInfoTextAsync(infoService, ManufacturerNameUuid);
+            string? model = await ReadDeviceInfoTextAsync(infoService, ModelNumberUuid);
+            string? firmware = await ReadDeviceInfoTextAsync(infoService, FirmwareRevisionUuid);
+            string? hardware = await ReadDeviceInfoTextAsync(infoService, HardwareRevisionUuid);
+            string? software = await ReadDeviceInfoTextAsync(infoService, SoftwareRevisionUuid);
+            byte[]? pnp = await ReadDeviceInfoBytesAsync(infoService, PnpIdUuid);
+
+            LogMessage($"遥控器设备信息：Manufacturer={manufacturer ?? "(unavailable)"}；Model={model ?? "(unavailable)"}；Firmware={firmware ?? "(unavailable)"}；Hardware={hardware ?? "(unavailable)"}；Software={software ?? "(unavailable)"}。");
+            if (pnp is { Length: >= 7 })
+            {
+                byte source = pnp[0];
+                ushort vendor = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(pnp.AsSpan(1, 2));
+                ushort product = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(pnp.AsSpan(3, 2));
+                ushort version = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(pnp.AsSpan(5, 2));
+                LogMessage($"PnP ID：Source=0x{source:X2}；VID=0x{vendor:X4}；PID=0x{product:X4}；Version=0x{version:X4}。");
+            }
+            else
+            {
+                LogMessage($"PnP ID 不可用：{(pnp is null ? "未读取到" : Convert.ToHexString(pnp))}。");
+            }
         }
         catch (Exception ex)
         {
-            LogMessage($"{name} CCCD 写入异常：类型={ex.GetType().FullName}；HRESULT=0x{ex.HResult:X8}；详情={ex}");
-            throw;
+            // Device Information is diagnostic only; it must not block ATVV connection.
+            LogMessage($"读取遥控器设备信息失败（不影响继续连接）：{ex.GetType().Name}；HRESULT=0x{ex.HResult:X8}；{ex.Message}");
         }
+        finally
+        {
+            infoService?.Dispose();
+        }
+    }
+
+    private static async Task<string?> ReadDeviceInfoTextAsync(GattDeviceService service, Guid uuid)
+    {
+        byte[]? value = await ReadDeviceInfoBytesAsync(service, uuid);
+        return value is null ? null : System.Text.Encoding.UTF8.GetString(value).TrimEnd('\0', ' ', '\r', '\n');
+    }
+
+    private static async Task<byte[]?> ReadDeviceInfoBytesAsync(GattDeviceService service, Guid uuid)
+    {
+        GattCharacteristicsResult result =
+            await service.GetCharacteristicsForUuidAsync(uuid, BluetoothCacheMode.Uncached);
+        if (result.Status != GattCommunicationStatus.Success || result.Characteristics.Count == 0)
+            return null;
+
+        GattReadResult read = await result.Characteristics[0].ReadValueAsync(BluetoothCacheMode.Uncached);
+        if (read.Status != GattCommunicationStatus.Success || read.Value is null)
+            return null;
+
+        using var reader = DataReader.FromBuffer(read.Value);
+        byte[] bytes = new byte[reader.UnconsumedBufferLength];
+        reader.ReadBytes(bytes);
+        return bytes;
     }
 
     private void OnControlValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)
@@ -255,15 +372,23 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         if (control is not null)
         {
             control.ValueChanged -= OnControlValueChanged;
-            try { await control.WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
+            if (_controlNotificationsEnabled)
+            {
+                try { await control.WriteClientCharacteristicConfigurationDescriptorAsync(
+                    GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
+            }
         }
         if (audio is not null)
         {
             audio.ValueChanged -= OnAudioValueChanged;
-            try { await audio.WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
+            if (_audioNotificationsEnabled)
+            {
+                try { await audio.WriteClientCharacteristicConfigurationDescriptorAsync(
+                    GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
+            }
         }
+        _controlNotificationsEnabled = false;
+        _audioNotificationsEnabled = false;
         if (device is not null)
         {
             device.ConnectionStatusChanged -= OnConnectionStatusChanged;
