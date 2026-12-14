@@ -36,8 +36,6 @@ public sealed class G9N9NBleClient : IAsyncDisposable
             if (string.IsNullOrWhiteSpace(info.Name))
                 continue;
 
-            // Windows does not consistently expose VID/PID for BLE peripherals.
-            // Keep the filter narrow enough for this single-purpose application.
             if (!info.Name.Contains("Chromecast", StringComparison.OrdinalIgnoreCase) &&
                 !info.Name.Contains("Voice Remote", StringComparison.OrdinalIgnoreCase) &&
                 !info.Name.Contains("G9N9N", StringComparison.OrdinalIgnoreCase))
@@ -60,28 +58,33 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         LogMessage($"正在连接 {remote.Name}…");
 
-        _device = await BluetoothLEDevice.FromIdAsync(remote.Id);
-        if (_device is null)
-            throw new InvalidOperationException("Windows 无法打开该蓝牙设备。请确认遥控器已配对且未被其他主机占用。");
+        BluetoothLEDevice device = await BluetoothLEDevice.FromIdAsync(remote.Id)
+            ?? throw new InvalidOperationException("Windows 无法打开该蓝牙设备。请确认遥控器已配对且未被其他主机占用。");
+        _device = device;
+        device.ConnectionStatusChanged += OnConnectionStatusChanged;
 
-        _device.ConnectionStatusChanged += OnConnectionStatusChanged;
-        var serviceResult = await _device.GetGattServicesForUuidAsync(
+        GattDeviceServicesResult serviceResult = await device.GetGattServicesForUuidAsync(
             AtvvProtocol.ServiceUuid, BluetoothCacheMode.Uncached);
         if (serviceResult.Status != GattCommunicationStatus.Success || serviceResult.Services.Count == 0)
             throw new InvalidOperationException($"未能访问 ATVV GATT 服务：{serviceResult.Status}。请确认目标设备确实为 G9N9N。");
 
-        _service = serviceResult.Services[0];
-        _transmit = await GetCharacteristicAsync(AtvvProtocol.TransmitUuid);
-        _audio = await GetCharacteristicAsync(AtvvProtocol.AudioUuid);
-        _control = await GetCharacteristicAsync(AtvvProtocol.ControlUuid);
+        GattDeviceService service = serviceResult.Services[0];
+        _service = service;
 
-        _control.ValueChanged += OnControlValueChanged;
-        _audio.ValueChanged += OnAudioValueChanged;
+        GattCharacteristic transmit = await GetCharacteristicAsync(service, AtvvProtocol.TransmitUuid);
+        GattCharacteristic audio = await GetCharacteristicAsync(service, AtvvProtocol.AudioUuid);
+        GattCharacteristic control = await GetCharacteristicAsync(service, AtvvProtocol.ControlUuid);
+        _transmit = transmit;
+        _audio = audio;
+        _control = control;
 
-        await EnableNotificationsAsync(_control, "Control");
-        await EnableNotificationsAsync(_audio, "Audio");
+        control.ValueChanged += OnControlValueChanged;
+        audio.ValueChanged += OnAudioValueChanged;
 
-        LogMessage($"已连接 ATVV：{_device.Name ?? remote.Name}，蓝牙地址 {remote.BluetoothAddress:X12}。");
+        await EnableNotificationsAsync(control, "Control");
+        await EnableNotificationsAsync(audio, "Audio");
+
+        LogMessage($"已连接 ATVV：{device.Name ?? remote.Name}，蓝牙地址 {remote.BluetoothAddress:X12}。");
         await WriteAsync(AtvvProtocol.BuildGetCapabilities(), cancellationToken);
     }
 
@@ -89,25 +92,27 @@ public sealed class G9N9NBleClient : IAsyncDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (_transmit is null)
-            throw new InvalidOperationException("ATVV Transmit 特征尚未连接。");
+            throw new InvalidOperationException("ATVV Transmit 特征尚未连接.");
 
         return WriteCoreAsync(packet);
     }
 
     private async Task WriteCoreAsync(byte[] packet)
     {
+        GattCharacteristic characteristic = _transmit
+            ?? throw new InvalidOperationException("ATVV Transmit 特征已断开.");
         using var writer = new DataWriter();
         writer.WriteBytes(packet);
         IBuffer buffer = writer.DetachBuffer();
-        GattCommunicationStatus status = await _transmit!.WriteValueAsync(buffer, GattWriteOption.WriteWithResponse);
+        GattCommunicationStatus status = await characteristic.WriteValueAsync(buffer, GattWriteOption.WriteWithResponse);
         if (status != GattCommunicationStatus.Success)
             throw new InvalidOperationException($"ATVV 写入失败：{status}。");
         LogMessage($"TX {Convert.ToHexString(packet)}");
     }
 
-    private async Task<GattCharacteristic> GetCharacteristicAsync(Guid uuid)
+    private static async Task<GattCharacteristic> GetCharacteristicAsync(GattDeviceService service, Guid uuid)
     {
-        GattCharacteristicsResult result = await _service!.GetCharacteristicsForUuidAsync(uuid, BluetoothCacheMode.Uncached);
+        GattCharacteristicsResult result = await service.GetCharacteristicsForUuidAsync(uuid, BluetoothCacheMode.Uncached);
         if (result.Status != GattCommunicationStatus.Success || result.Characteristics.Count == 0)
             throw new InvalidOperationException($"找不到 ATVV 特征 {uuid}：{result.Status}");
         return result.Characteristics[0];
@@ -156,7 +161,6 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         return bytes;
     }
 
-
     /// <summary>
     /// Issues an uncached service-UUID lookup using a one-time marker UUID.
     /// The matching outbound ATT request lets the BthPort ETW monitor bind the
@@ -165,11 +169,11 @@ public sealed class G9N9NBleClient : IAsyncDisposable
     public async Task ProbeEtwBindingAsync(Guid marker, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (_device is null)
-            throw new InvalidOperationException("G9N9N BLE device is not connected.");
+        BluetoothLEDevice device = _device
+            ?? throw new InvalidOperationException("G9N9N BLE device is not connected.");
 
         LogMessage($"正在发送一次性 GATT 绑定探测：{marker}。");
-        GattDeviceServicesResult result = await _device.GetGattServicesForUuidAsync(
+        GattDeviceServicesResult result = await device.GetGattServicesForUuidAsync(
             marker, BluetoothCacheMode.Uncached);
         LogMessage($"绑定探测完成：{result.Status}，匹配服务数={result.Services.Count}（预期为 0）。");
         foreach (GattDeviceService service in result.Services)
@@ -178,29 +182,35 @@ public sealed class G9N9NBleClient : IAsyncDisposable
 
     public async Task DisconnectAsync()
     {
-        if (_control is not null)
-        {
-            _control.ValueChanged -= OnControlValueChanged;
-            try { await _control.WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
-        }
-        if (_audio is not null)
-        {
-            _audio.ValueChanged -= OnAudioValueChanged;
-            try { await _audio.WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
-        }
-        if (_device is not null)
-        {
-            _device.ConnectionStatusChanged -= OnConnectionStatusChanged;
-            _device.Dispose();
-        }
-        _service?.Dispose();
+        GattCharacteristic? control = _control;
+        GattCharacteristic? audio = _audio;
+        BluetoothLEDevice? device = _device;
+        GattDeviceService? service = _service;
+
+        _control = null;
+        _audio = null;
+        _transmit = null;
         _device = null;
         _service = null;
-        _transmit = null;
-        _audio = null;
-        _control = null;
+
+        if (control is not null)
+        {
+            control.ValueChanged -= OnControlValueChanged;
+            try { await control.WriteClientCharacteristicConfigurationDescriptorAsync(
+                GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
+        }
+        if (audio is not null)
+        {
+            audio.ValueChanged -= OnAudioValueChanged;
+            try { await audio.WriteClientCharacteristicConfigurationDescriptorAsync(
+                GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
+        }
+        if (device is not null)
+        {
+            device.ConnectionStatusChanged -= OnConnectionStatusChanged;
+            device.Dispose();
+        }
+        service?.Dispose();
         LogMessage("蓝牙连接已释放。");
     }
 
