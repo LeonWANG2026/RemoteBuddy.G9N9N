@@ -217,7 +217,18 @@ public partial class MainWindow : Window
             EtwStartButton.IsEnabled = false;
             EtwStopButton.IsEnabled = true;
             await _ble.ProbeEtwBindingAsync(marker);
-            AppendLog("已发出绑定探测。按键映射保持关闭，直到 ETW 确认该 G9N9N 的 ACL 连接。");
+            await Task.Delay(250);
+            if (!_etw.IsBound)
+            {
+                AppendLog("首次 ETW 绑定探测尚未被观察到，正在重试一次…");
+                await _ble.ProbeEtwBindingAsync(marker);
+                await Task.Delay(250);
+            }
+
+            if (_etw.IsBound)
+                AppendLog("ETW 已确认绑定到当前 G9N9N。请先验证按键 Down/Up 日志，再手动启用按键映射。");
+            else
+                AppendLog("尚未确认 ETW 设备绑定。按键映射保持关闭；请检查 BthPort 原始数据日志设置和 ETW 事件。");
         }
         catch (Exception ex)
         {
