@@ -152,6 +152,26 @@ public sealed class G9N9NBleClient : IAsyncDisposable
         return bytes;
     }
 
+
+    /// <summary>
+    /// Issues an uncached service-UUID lookup using a one-time marker UUID.
+    /// The matching outbound ATT request lets the BthPort ETW monitor bind the
+    /// active ACL handle to this already-selected BLE device.
+    /// </summary>
+    public async Task ProbeEtwBindingAsync(Guid marker, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_device is null)
+            throw new InvalidOperationException("G9N9N BLE device is not connected.");
+
+        LogMessage($"正在发送一次性 GATT 绑定探测：{marker}。");
+        GattDeviceServicesResult result = await _device.GetGattServicesForUuidAsync(
+            marker, BluetoothCacheMode.Uncached);
+        LogMessage($"绑定探测完成：{result.Status}，匹配服务数={result.Services.Count}（预期为 0）。");
+        foreach (GattDeviceService service in result.Services)
+            service.Dispose();
+    }
+
     public async Task DisconnectAsync()
     {
         if (_control is not null)
