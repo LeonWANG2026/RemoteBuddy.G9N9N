@@ -292,9 +292,10 @@ public sealed class G9N9NBleClient : IAsyncDisposable
 
             using var writer = new DataWriter();
             writer.WriteBytes([0x01, 0x00]); // CCCD bit 0 = Notifications enabled.
-            GattCommunicationStatus status =
-                await descriptor.WriteValueAsync(writer.DetachBuffer());
-            LogMessage($"{name} CCCD 原始描述符写入结果：Status={status}。");
+            GattWriteResult directWrite =
+                await descriptor.WriteValueWithResultAsync(writer.DetachBuffer());
+            GattCommunicationStatus status = directWrite.Status;
+            LogMessage($"{name} CCCD 原始描述符写入结果：Status={status}；ProtocolError={(directWrite.ProtocolError.HasValue ? $"0x{directWrite.ProtocolError.Value:X2}" : "(none)")}。");
             return status;
         }
         catch (Exception writeException)
