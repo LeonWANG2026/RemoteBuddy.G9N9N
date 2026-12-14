@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>RemoteBuddy.G9N9N.App</RootNamespace>
+    <AssemblyName>RemoteBuddy.G9N9N</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\RemoteBuddy.G9N9N.Core\RemoteBuddy.G9N9N.Core.csproj" />
+  </ItemGroup>
+</Project>
