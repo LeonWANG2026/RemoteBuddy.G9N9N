@@ -24,6 +24,7 @@ public static class AtvvProtocol
     public const byte InteractionHoldToTalk = 0x03;
     public const int CaptureModeOpenFallbackDelayMs = 1000;
     public const int HostOpenAnswerWindowMs = 1500;
+    public const int NoAudioWatchdogMs = 4000;
 
     public static byte[] BuildGetCapabilities() => [GetCapabilities, 0x01, 0x00, 0x00, 0x03, 0x03];
     public static byte[] BuildMicrophoneOpen(byte mode = 0x00, byte codec = 0x02, ushort version = 0x0100) =>
