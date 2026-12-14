@@ -12,6 +12,35 @@ public static class G9N9NEtwPacketParser
     private const byte AclReceived = 3;
     private const byte AclSent = 4;
 
+    public static bool TryReadAclAttPacket(
+        ReadOnlySpan<byte> packet,
+        out ushort connectionHandle,
+        out byte[] att)
+    {
+        connectionHandle = 0;
+        att = [];
+        if (packet.Length < 8) return false;
+
+        ushort header = BinaryPrimitives.ReadUInt16LittleEndian(packet);
+        connectionHandle = (ushort)(header & 0x0FFF);
+        if (connectionHandle > 0x0EFF || (header & 0xD000) != 0) return false;
+
+        int aclLength = BinaryPrimitives.ReadUInt16LittleEndian(packet[2..]);
+        int l2capLength = BinaryPrimitives.ReadUInt16LittleEndian(packet[4..]);
+        if (aclLength != l2capLength + 4 || packet.Length < 8 + l2capLength) return false;
+        if (BinaryPrimitives.ReadUInt16LittleEndian(packet[6..]) != 0x0004) return false;
+
+        att = packet.Slice(8, l2capLength).ToArray();
+        return true;
+    }
+
+    public static byte[] ToAttWireUuid(Guid value)
+    {
+        byte[] bytes = Convert.FromHexString(value.ToString("N"));
+        Array.Reverse(bytes);
+        return bytes;
+    }
+
     public static bool TryParseEvent402(
         byte packetKind,
         ReadOnlySpan<byte> packet,
@@ -23,22 +52,11 @@ public static class G9N9NEtwPacketParser
         attributeHandle = 0;
         report = [];
 
-        if (packetKind != AclReceived || packet.Length < 8)
+        if (packetKind != AclReceived ||
+            !TryReadAclAttPacket(packet, out connectionHandle, out byte[] attBytes))
             return false;
 
-        ushort header = BinaryPrimitives.ReadUInt16LittleEndian(packet);
-        connectionHandle = (ushort)(header & 0x0FFF);
-        if (connectionHandle > 0x0EFF || (header & 0xD000) != 0)
-            return false;
-
-        int aclLength = BinaryPrimitives.ReadUInt16LittleEndian(packet[2..]);
-        int l2capLength = BinaryPrimitives.ReadUInt16LittleEndian(packet[4..]);
-        if (aclLength != l2capLength + 4 || packet.Length < 8 + l2capLength)
-            return false;
-        if (BinaryPrimitives.ReadUInt16LittleEndian(packet[6..]) != 0x0004)
-            return false;
-
-        ReadOnlySpan<byte> att = packet.Slice(8, l2capLength);
+        ReadOnlySpan<byte> att = attBytes;
         if (att.Length < 3 || att[0] is not (0x1B or 0x1D))
             return false;
 
