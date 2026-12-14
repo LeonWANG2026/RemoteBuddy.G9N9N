@@ -20,8 +20,11 @@ public static class AtvvProtocol
     public const byte AudioSync = 0x0A;
 
     public static byte[] BuildGetCapabilities() => [GetCapabilities, 0x01, 0x00, 0x00, 0x03, 0x03];
-    public static byte[] BuildMicrophoneOpen(byte mode = 0x00) => [MicrophoneOpen, mode];
-    public static byte[] BuildMicrophoneClose(byte sessionId) => [MicrophoneClose, sessionId];
+    public static byte[] BuildMicrophoneOpen(byte mode = 0x00, byte codec = 0x02, ushort version = 0x0100) =>
+        version >= 0x0100 ? [MicrophoneOpen, mode] : [MicrophoneOpen, 0x00, codec];
+
+    public static byte[] BuildMicrophoneClose(byte sessionId, ushort version = 0x0100) =>
+        version >= 0x0100 ? [MicrophoneClose, sessionId] : [MicrophoneClose];
     public static byte[] BuildMicrophoneExtend(byte sessionId) => [MicrophoneExtend, sessionId];
 
     public static AtvvCapabilities? ParseCapabilities(ReadOnlySpan<byte> packet)
