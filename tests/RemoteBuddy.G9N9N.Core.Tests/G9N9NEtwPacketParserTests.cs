@@ -38,6 +38,20 @@ public sealed class G9N9NEtwPacketParserTests
         Assert.Equal(8, report.Length);
     }
 
+
+    [Theory]
+    [InlineData(new byte[] { 0x0A }, "Home")]
+    [InlineData(new byte[] { 0x0A, 0x00 }, "Home")]
+    [InlineData(new byte[] { 0xE2, 0x00 }, "Mute")]
+    [InlineData(new byte[] { 0x02, 0xCD, 0x00 }, "PlayPause")]
+    [InlineData(new byte[] { 0xE2, 0x00, 0x00 }, "Mute")]
+    public void DecodesSupportedShortAndConsumerUsageReports(byte[] report, string expected)
+    {
+        Assert.True(G9N9NEtwPacketParser.TryDecodeReport(0x0029, report, out string key, out bool down));
+        Assert.Equal(expected, key);
+        Assert.True(down);
+    }
+
     private static byte[] BuildAclPacket(ushort attribute, byte[] att)
     {
         att[1] = (byte)(attribute & 0xFF);
