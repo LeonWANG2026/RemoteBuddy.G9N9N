@@ -16,6 +16,8 @@ public sealed class AtvvVoiceSession
     public VoiceSessionState State => (VoiceSessionState)Volatile.Read(ref _state);
     public AtvvCapabilities? Capabilities { get; private set; }
     public byte? SessionId { get; private set; }
+    public byte? Interaction { get; private set; }
+    public byte? Codec { get; private set; }
     public event EventHandler<VoiceSessionState>? StateChanged;
     public event EventHandler<byte[]>? AudioPacketReceived;
     public event EventHandler<string>? Diagnostic;
@@ -25,6 +27,8 @@ public sealed class AtvvVoiceSession
         if (State is VoiceSessionState.Opening or VoiceSessionState.Streaming)
             throw new InvalidOperationException("A voice session is already active.");
         SessionId = null;
+        Interaction = null;
+        Codec = null;
         SetState(VoiceSessionState.Opening);
     }
 
@@ -32,19 +36,30 @@ public sealed class AtvvVoiceSession
     {
         if (packet.IsEmpty) return false;
 
-        if (AtvvProtocol.TryParseAudioStart(packet, out _, out _, out byte sessionId))
+        if (AtvvProtocol.TryParseAudioStart(packet, out byte interaction, out byte codec, out byte sessionId))
         {
+            if (!AtvvProtocol.IsSupportedAudioStartCodec(codec, Capabilities))
+            {
+                Diagnostic?.Invoke(this, $"AudioStart codec 0x{codec:X2} is not supported by the negotiated capabilities.");
+                SetState(VoiceSessionState.Faulted);
+                return true;
+            }
+
+            Interaction = interaction;
+            Codec = codec;
             SessionId = packet.Length >= 4 ? sessionId : null;
             SetState(VoiceSessionState.Streaming);
             Diagnostic?.Invoke(this, SessionId.HasValue
-                ? $"AudioStart accepted; session={SessionId.Value:X2}."
-                : "Legacy AudioStart accepted without explicit session ID.");
+                ? $"AudioStart accepted; interaction=0x{interaction:X2}, codec=0x{codec:X2}, session={SessionId.Value:X2}."
+                : $"Legacy AudioStart accepted; interaction=0x{interaction:X2}, codec=0x{codec:X2}, no session ID.");
             return true;
         }
 
         if (packet[0] == AtvvProtocol.AudioStop)
         {
             SessionId = null;
+            Interaction = null;
+            Codec = null;
             SetState(VoiceSessionState.Idle);
             Diagnostic?.Invoke(this, "AudioStop received.");
             return true;
@@ -62,7 +77,9 @@ public sealed class AtvvVoiceSession
             Capabilities = capabilities;
             Diagnostic?.Invoke(this, capabilities is null
                 ? "Capabilities response could not be parsed; preserve packet for protocol review."
-                : $"Capabilities: version={capabilities.Version:X4}, codecs={capabilities.Codecs:X2}, sampleRate={capabilities.SampleRate}.");
+                : AtvvProtocol.AcceptsCapabilities(capabilities)
+                    ? $"Capabilities accepted: version={capabilities.Version:X4}, codecs={capabilities.Codecs:X2}, sampleRate={capabilities.SampleRate}, frame={capabilities.FrameSize}."
+                    : $"Capabilities are outside the supported ATVV profile: version={capabilities.Version:X4}, codecs={capabilities.Codecs:X2}.");
             return true;
         }
 
@@ -80,7 +97,7 @@ public sealed class AtvvVoiceSession
     }
 
     public byte[] BuildOpenCommand(byte mode = 0x00) =>
-        AtvvProtocol.BuildMicrophoneOpen(mode, 0x02, Capabilities?.Version ?? 0x0100);
+        AtvvProtocol.BuildMicrophoneOpen(mode, Capabilities?.SelectedCodec ?? (byte)0x02, Capabilities?.Version ?? 0x0100);
 
     public byte[] BuildCloseCommand()
     {
